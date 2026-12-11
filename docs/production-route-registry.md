@@ -58,7 +58,12 @@ Purpose: authoritative map of every named client-side Q Club route after the V2 
 | `/shop` | Commerce | Public | Main | Canonical | QShop |
 | `/food` | Commerce | Public | Main | Canonical | Q Lounge |
 | `/shop/successful-order-receipts` | Commerce | Staff/Admin | Ops | Canonical | QShop receipt lookup/history |
-| `/snooker-match` | Snooker Match | Staff/Admin | Ops | Canonical | Two-table match scoring dashboard |\n| `/snooker-match/t1` | Snooker Match | Staff/Admin | Hidden | Canonical | T1 traditional snooker scorer |\n| `/snooker-match/t2` | Snooker Match | Staff/Admin | Hidden | Canonical | T2 traditional snooker scorer |\n| `/snooker-match/t1/display` | Snooker Match | Public | Hidden | Canonical | T1 live scoreboard display |\n| `/snooker-match/t2/display` | Snooker Match | Public | Hidden | Canonical | T2 live scoreboard display |\n| `/rummy-snooker` | Q Chase | Public | Main | Canonical | Q Chase public/main page |
+| `/snooker-match` | Snooker Match | Staff/Admin | Ops | Canonical | Two-table match scoring dashboard |
+| `/snooker-match/t1` | Snooker Match | Staff/Admin | Hidden | Canonical | T1 traditional snooker scorer |
+| `/snooker-match/t2` | Snooker Match | Staff/Admin | Hidden | Canonical | T2 traditional snooker scorer |
+| `/snooker-match/t1/display` | Snooker Match | Public | Hidden | Canonical | T1 live scoreboard display |
+| `/snooker-match/t2/display` | Snooker Match | Public | Hidden | Canonical | T2 live scoreboard display |
+| `/rummy-snooker` | Q Chase | Public | Main | Canonical | Q Chase public/main page |
 | `/rummy-snooker-table-1` | Q Chase | Scorer | Hidden | Canonical | T1 scorer |
 | `/rummy-snooker-table-2` | Q Chase | Scorer | Hidden | Canonical | T2 scorer |
 | `/rummy-snooker-table-3` | Q Chase | Scorer | Hidden | Canonical | T3 scorer |
