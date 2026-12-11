@@ -6915,6 +6915,74 @@ async function qchaseEngineFinish(req, res, tableKey) {
   return json(res, 200, { ok: true, linked: true, session_id: session.id, game: updated, next_game_number: number(updated.game_number) + 1 });
 }
 
+
+async function publicSnookerMatchLive(req, res, tableKey) {
+  const key = safeText(tableKey, 10).toLowerCase();
+  if (!["t1", "t2"].includes(key)) return json(res, 400, { ok: false, error: "INVALID_TABLE" });
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await supabase
+    .from("qclub_snooker_match_live")
+    .select("snapshot,revision,updated_at,updated_by")
+    .eq("table_key", key)
+    .maybeSingle();
+  if (error) throw error;
+  return json(res, 200, {
+    ok: true,
+    table_key: key,
+    snapshot: data?.snapshot || null,
+    revision: Number(data?.revision || 0),
+    updated_at: data?.updated_at || null,
+    updated_by: data?.updated_by || null,
+  });
+}
+
+async function publishSnookerMatchLive(req, res, tableKey) {
+  const auth = await requireAuth(req, res, ["ADMIN", "STAFF"]);
+  if (!auth) return;
+  const key = safeText(tableKey, 10).toLowerCase();
+  const expectedRevision = Number(req.body?.expected_revision);
+  const snapshot = req.body?.snapshot && typeof req.body.snapshot === "object" && !Array.isArray(req.body.snapshot)
+    ? req.body.snapshot
+    : null;
+  if (!["t1", "t2"].includes(key) || !Number.isInteger(expectedRevision) || expectedRevision < 0
+      || !snapshot || snapshot.tableKey !== key) {
+    return json(res, 400, { ok: false, error: "INVALID_REQUEST" });
+  }
+  if (JSON.stringify(snapshot).length > 180000) return json(res, 413, { ok: false, error: "SNAPSHOT_TOO_LARGE" });
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await supabase.rpc("qclub_publish_snooker_match_live", {
+    p_table_key: key,
+    p_snapshot: snapshot,
+    p_expected_revision: expectedRevision,
+    p_updated_by: safeText(auth.staff_id || "staff", 100),
+  });
+  if (error) throw error;
+  const saved = Array.isArray(data) ? data[0] : data;
+  if (!saved) {
+    const { data: latest, error: latestError } = await supabase
+      .from("qclub_snooker_match_live")
+      .select("snapshot,revision,updated_at,updated_by")
+      .eq("table_key", key)
+      .maybeSingle();
+    if (latestError) throw latestError;
+    return json(res, 409, {
+      ok: false,
+      error: "SCORE_CHANGED_ON_ANOTHER_DEVICE",
+      snapshot: latest?.snapshot || null,
+      revision: Number(latest?.revision || 0),
+      updated_at: latest?.updated_at || null,
+    });
+  }
+  return json(res, 200, {
+    ok: true,
+    table_key: key,
+    snapshot: saved.snapshot,
+    revision: Number(saved.revision),
+    updated_at: saved.updated_at,
+    updated_by: saved.updated_by,
+  });
+}
+
 export async function handleSnookerV1(req, res, rawPath = "") {
   try {
     const method = safeText(req.method || "GET", 10).toUpperCase();
@@ -6939,6 +7007,8 @@ export async function handleSnookerV1(req, res, rawPath = "") {
     if (parts[0] === "table-public" && parts[1] === "request-status" && parts[2] && parts.length === 3 && method === "GET") return await publicTableRequestStatus(req,res,parts[2]);
     if (parts[0] === "table-public" && parts[1] === "request-status" && parts[2] && parts[3] === "claim" && parts.length === 4 && method === "POST") return await claimPoolQrSession(req,res,parts[2]);
     if (parts[0] === "table-public" && parts[1] === "request-status" && parts[2] && parts[3] === "orders" && parts.length === 4 && method === "POST") return await createPublicTableOrder(req,res,parts[2]);
+    if (parts[0] === "match-live" && parts[1] && parts.length === 2 && method === "GET") return await publicSnookerMatchLive(req, res, parts[1]);
+    if (parts[0] === "match-live" && parts[1] && parts.length === 2 && method === "POST") return await publishSnookerMatchLive(req, res, parts[1]);
     if (parts[0] === "qchase-live" && parts[1] && parts.length === 2 && method === "GET") return await publicQchaseLive(req, res, parts[1]);
     if (parts[0] === "qchase-live" && parts[1] && parts.length === 2 && method === "POST") return await publishQchaseLive(req, res, parts[1]);
     if (parts[0] === "qchase-live" && parts[1] && parts[2] === "start" && parts.length === 3 && method === "POST") return await qchaseEngineStart(req, res, parts[1]);
