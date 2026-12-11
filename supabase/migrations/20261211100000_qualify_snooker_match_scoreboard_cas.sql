@@ -1,7 +1,7 @@
 create or replace function public.qclub_publish_snooker_match_live(
  p_table_key text,p_snapshot jsonb,p_expected_revision integer,p_updated_by text
 ) returns table(table_key text,snapshot jsonb,revision integer,updated_at timestamptz,updated_by text)
-language plpgsql security invoker set search_path=public,pg_temp as $$
+language plpgsql security invoker set search_path=public,pg_temp as $snooker$$
 declare saved public.qclub_snooker_match_live%rowtype;
 begin
  if p_table_key not in ('t1','t2') or p_expected_revision is null or p_expected_revision<0
