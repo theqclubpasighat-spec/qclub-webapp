@@ -1,0 +1,22 @@
+name: Snooker scoring rules
+on:
+  pull_request:
+    paths:
+      - "src/lib/snooker-rules.js"
+      - "tests/snooker-match-rules.test.mjs"
+      - ".github/workflows/snooker-rules.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/lib/snooker-rules.js"
+      - "tests/snooker-match-rules.test.mjs"
+      - ".github/workflows/snooker-rules.yml"
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test tests/snooker-match-rules.test.mjs
