@@ -11,7 +11,7 @@ begin
  if p_expected_revision=0 then
   insert into public.qclub_snooker_match_live(table_key,snapshot,revision,updated_at,updated_by)
   values(p_table_key,p_snapshot,1,now(),coalesce(nullif(left(p_updated_by,100),''),'staff'))
-  on conflict(table_key) do nothing returning * into saved;
+  on conflict on constraint qclub_snooker_match_live_pkey do nothing returning * into saved;
  else
   update public.qclub_snooker_match_live as q
      set snapshot=p_snapshot,
