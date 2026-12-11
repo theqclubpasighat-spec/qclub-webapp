@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const app = readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
+const bootstrap = readFileSync(new URL("../src/main.jsx", import.meta.url), "utf8");
 const admin = readFileSync(new URL("../src/admin-live/AdminLivePage.jsx", import.meta.url), "utf8");
 const registry = readFileSync(new URL("../docs/production-route-registry.md", import.meta.url), "utf8");
 
@@ -14,7 +15,10 @@ const explicit = [...new Set(
 const cmsDeepLinks = [...new Set(
   [...admin.matchAll(/["'](\/admin\/[^"']+)["']\s*:/g)].map(match => match[1])
 )];
-const actual = [...new Set([...explicit, ...cmsDeepLinks])].sort();
+const standalone = bootstrap.includes('window.location.pathname.startsWith("/snooker-match")')
+  ? ["/snooker-match", "/snooker-match/t1", "/snooker-match/t2", "/snooker-match/t1/display", "/snooker-match/t2/display"]
+  : [];
+const actual = [...new Set([...explicit, ...cmsDeepLinks, ...standalone])].sort();
 
 const retired = new Set([
   "/receipt", "/admin/login", "/reset-password",
@@ -31,7 +35,7 @@ const documented = [...new Set(
 )].sort();
 
 test("production route registry covers every named client route and CMS deep link", () => {
-  assert.equal(actual.length, 117);
+  assert.equal(actual.length, 122);
   assert.deepEqual(documented, actual);
 });
 
