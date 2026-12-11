@@ -12,7 +12,7 @@ grant all on table public.qclub_snooker_match_live to service_role;
 create or replace function public.qclub_publish_snooker_match_live(
  p_table_key text,p_snapshot jsonb,p_expected_revision integer,p_updated_by text
 ) returns table(table_key text,snapshot jsonb,revision integer,updated_at timestamptz,updated_by text)
-language plpgsql security invoker set search_path=public,pg_temp as $
+language plpgsql security invoker set search_path=public,pg_temp as $snooker$
 declare saved public.qclub_snooker_match_live%rowtype;
 begin
  if p_table_key not in ('t1','t2') or p_expected_revision is null or p_expected_revision<0
@@ -22,7 +22,7 @@ begin
  if p_expected_revision=0 then
   insert into public.qclub_snooker_match_live(table_key,snapshot,revision,updated_at,updated_by)
   values(p_table_key,p_snapshot,1,now(),coalesce(nullif(left(p_updated_by,100),''),'staff'))
-  on conflict(table_key) do nothing returning * into saved;
+  on conflict on constraint qclub_snooker_match_live_pkey do nothing returning * into saved;
  else
   update public.qclub_snooker_match_live as q
      set snapshot=p_snapshot,
@@ -35,7 +35,7 @@ begin
  if saved.table_key is not null then
   return query select saved.table_key,saved.snapshot,saved.revision,saved.updated_at,saved.updated_by;
  end if;
-end; $;
+end; $snooker$;
 revoke all on function public.qclub_publish_snooker_match_live(text,jsonb,integer,text) from public,anon,authenticated;
 grant execute on function public.qclub_publish_snooker_match_live(text,jsonb,integer,text) to service_role;
 
