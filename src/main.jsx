@@ -13,7 +13,7 @@ async function boot() {
     await import("./admin-preview/entry.jsx");
     return;
   }
-  if (__QCLUB_V2_PREVIEW__ && previewPath) {
+  if (/^\\/snooker-match(?:\\/|$)/i.test(window.location.pathname)) {\n    await import("./snooker-match-entry.jsx");\n    return;\n  }\n  if (__QCLUB_V2_PREVIEW__ && previewPath) {
     await import("./v2-preview/entry.jsx");
     return;
   }
