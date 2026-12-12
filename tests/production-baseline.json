@@ -1,13 +1,13 @@
 {
-  "commit": "reviewed-Q-Lounge-menu-management-and-pool-qr-auto-start + manual snooker match API",
+  "commit": "p0-security-retire-state-write-and-anon-fallback",
   "files": {
-    "api/cashfree-webhook.js": "3f50ea74bd252286258ca366ed6d7fe69c83cd97",
-    "api/create-order.js": "aa55725beb1c2c52da7102268a68a71d4a3abc9e",
+    "api/cashfree-webhook.js": "a6d0bd8508c6f2424f981164a8923c655f58c26e",
+    "api/create-order.js": "f8d92fe80c2feaca47d7cc268164cc7c1d44a463",
     "api/food-print-next.js": "853d7ce07af0d0ddebb6d23a053b15e7efc2462e",
-    "api/food-print-test-order.js": "e5e8a70ece713ec21c2de5e895cf16676d28e97f",
+    "api/food-print-test-order.js": "c77436881e80295d7319ed3b8f4242adafcb3924",
     "api/food-receipt-html.js": "e72be496cf1321876b52959d867c17e3fd446444",
-    "api/get-order-status.js": "0026d378a05c0d22c1b2c8a4af0ab7a2dce4f0ba",
-    "api/qclub-state-write.js": "a5eac0f9c2384a73c2c4aa4f79631f6e7da6a265",
+    "api/get-order-status.js": "37ea5a11fbfaa80379bff546174e3d62deb7a1a8",
+    "api/qclub-state-write.js": "b7000de150590d3624a4180f083ad8dfc7704bd2",
     "api/snooker-v1.js": "7d381ba9c9532696af07b38fb325a48ba46d26a0",
     "api/snooker-webhook.js": "e6ab3863e9283bd9d2b454df928a9c1563c0d0db",
     "api/whatsapp-send.js": "9cbb4e5422f36ca894e9833aa23e6a03675854a5",
@@ -33,5 +33,5 @@
     "supabase/migrations/20261001_table_displays_and_kitty_billing.sql": "8ebe3355b09eaa2b090dd24ec39d88142272516c",
     "supabase/migrations/20261002_unify_fnb_player_club_tabs.sql": "f4fe0f56a845c3f82c9fe36745a2cb5a9b2df552"
   },
-  "review": "docs/ci-baseline-review-20261211-manual-snooker-match.md"
+  "review": "docs/ci-baseline-review-20261212-p0-security.md"
 }

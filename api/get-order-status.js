@@ -22,11 +22,10 @@ function getSupabaseClient() {
   const url = env("SUPABASE_URL") || env("VITE_SUPABASE_URL");
   const key =
     env("SUPABASE_SERVICE_ROLE_KEY") ||
-    env("QCLUB_SUPABASE_SERVICE_ROLE_KEY") ||
-    env("VITE_SUPABASE_ANON_KEY");
+    env("QCLUB_SUPABASE_SERVICE_ROLE_KEY");
 
   if (!url || !key) {
-    throw new Error("Missing Supabase environment variables");
+    throw new Error("Missing Supabase service role environment variables");
   }
 
   return createClient(url, key, {

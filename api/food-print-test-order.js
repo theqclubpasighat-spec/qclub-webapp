@@ -1,18 +1,31 @@
+import { timingSafeEqual } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
 const TABLE = "qclub_state";
 const KEY = "main";
-const TEST_TOKEN = "qclub-test-2026";
+
+function getTestToken() {
+  return String(process.env.QCLUB_PRINT_TEST_TOKEN || "").trim();
+}
+
+function tokensMatch(provided, expected) {
+  const a = Buffer.from(String(provided || ""), "utf8");
+  const b = Buffer.from(String(expected || ""), "utf8");
+  if (!a.length || a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
 
 function getSupabaseClient() {
-  const url = process.env.VITE_SUPABASE_URL;
-  const anonKey = process.env.VITE_SUPABASE_ANON_KEY;
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.QCLUB_SUPABASE_SERVICE_ROLE_KEY;
 
-  if (!url || !anonKey) {
-    throw new Error("Missing Supabase environment variables");
+  if (!url || !key) {
+    throw new Error("Missing Supabase service role environment variables");
   }
 
-  return createClient(url, anonKey, {
+  return createClient(url, key, {
     auth: { persistSession: false },
   });
 }
@@ -45,6 +58,7 @@ async function writeState(supabase, state) {
 }
 
 export default async function handler(req, res) {
+  res.setHeader("Cache-Control", "no-store");
   if (req.method !== "POST") {
     return res.status(405).json({
       ok: false,
@@ -53,9 +67,17 @@ export default async function handler(req, res) {
   }
 
   try {
-    const token = String(req.query?.token || req.body?.token || "").trim();
+    const expectedToken = getTestToken();
+    if (!expectedToken) {
+      return res.status(503).json({
+        ok: false,
+        error: "Print test order endpoint is disabled",
+      });
+    }
 
-    if (token !== TEST_TOKEN) {
+    const token = String(req.headers["x-qclub-print-test-token"] || req.query?.token || req.body?.token || "").trim();
+
+    if (!tokensMatch(token, expectedToken)) {
       return res.status(403).json({
         ok: false,
         error: "Invalid token",
