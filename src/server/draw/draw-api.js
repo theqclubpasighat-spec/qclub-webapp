@@ -348,6 +348,28 @@ export async function handleTournamentDrawAndDisplayRoutes({
         return json(res, 400, { ok: false, error: String(err?.message || "REDRAW_FAILED") });
       }
     }
+
+    if (method === "POST" && action === "reset") {
+      const auth = await requireAuth(req, res, ["ADMIN"]);
+      if (!auth) return;
+      const active = await store.getActiveSession(tournamentId);
+      if (active) {
+        const reason = safeText(req.body?.reason || "Admin reset tournament", 300);
+        await store.cancelSession(active.id, {
+          reason,
+          cancelledBy: auth.staff_id || auth.role,
+        });
+        await store.appendAudit({
+          tournamentId,
+          drawSessionId: active.id,
+          actorRole: auth.role,
+          action: "ADMIN_RESET_TOURNAMENT",
+          reason,
+          details: { previousVersion: active.version },
+        });
+      }
+      return json(res, 200, { ok: true, tournamentId, reset: true });
+    }
   }
 
   if (sub === "display" && method === "GET") {

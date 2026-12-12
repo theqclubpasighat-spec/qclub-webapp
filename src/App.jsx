@@ -10279,13 +10279,113 @@ function TournamentRegister({ data, admin, commit, startPayment, activeTournamen
 
               <div style={{ marginTop: 18, display: "flex", gap: 10, flexWrap: "wrap" }}>
                 {admin ? (
-                  <button
-                    className="btn primary"
-                    type="button"
-                    onClick={() => navigate(`/fixtures?id=${currentTournament.id}`)}
-                  >
-                    Open Fixtures Manager
-                  </button>
+                  <>
+                    <button
+                      className="btn primary"
+                      type="button"
+                      onClick={() => navigate(`/fixtures?id=${currentTournament.id}`)}
+                    >
+                      Open Fixtures Manager
+                    </button>
+
+                    <button
+                      className="btn secondary"
+                      type="button"
+                      onClick={async () => {
+                        const matches = Array.isArray(currentTournament.matches) ? currentTournament.matches : [];
+                        const hasStartedMatch = matches.some(
+                          (m) => m?.status === "live" || m?.status === "done" || String(m?.winner || "").trim()
+                        );
+                        if (hasStartedMatch) {
+                          alert("Cannot reset registered players while matches are live or completed. Use Reset Tournament if you want to wipe the whole event.");
+                          return;
+                        }
+
+                        let activeDrawStatus = null;
+                        try {
+                          const res = await fetch(
+                            `/api/snooker/v1/tournaments/draw/${encodeURIComponent(currentTournament.id)}`,
+                            { cache: "no-store" }
+                          );
+                          const payload = await res.json();
+                          activeDrawStatus = payload?.session?.status || null;
+                        } catch {}
+
+                        if (activeDrawStatus === "locked") {
+                          alert("Cannot reset registered players because the tournament draw is locked. Use Reset Tournament or Authorized Redraw.");
+                          return;
+                        }
+
+                        if (
+                          !window.confirm(
+                            `Reset all ${registeredPlayers.length} registered players for "${currentTournament.name || "this tournament"}"?\n\n` +
+                              `• Club player profiles in the registry will be preserved.\n` +
+                              `• Any paid entry fee refunds must still be handled in QclubLedger / Cashfree.`
+                          )
+                        ) {
+                          return;
+                        }
+
+                        const nextTournaments = (data.tournaments || []).map((t) =>
+                          t.id === currentTournament.id ? { ...t, participantIds: [] } : t
+                        );
+                        commit({ ...data, tournaments: nextTournaments });
+                      }}
+                    >
+                      Reset Registered Players
+                    </button>
+
+                    <button
+                      className="btn secondary"
+                      type="button"
+                      style={{ borderColor: "#b91c1c", color: "#fca5a5" }}
+                      onClick={async () => {
+                        if (
+                          !window.confirm(
+                            `RESET TOURNAMENT "${currentTournament.name || "this tournament"}"?\n\n` +
+                              `This will clear ALL registered players, ALL fixtures/results, and cancel any active cryptographic draw for this tournament.\n\n` +
+                              `Club player profiles and QclubLedger / Cashfree financial records are NOT deleted.`
+                          )
+                        ) {
+                          return;
+                        }
+                        const typed = window.prompt('Type RESET in all caps to confirm resetting this tournament:');
+                        if (typed !== "RESET") return;
+
+                        try {
+                          let token = "";
+                          try { token = sessionStorage.getItem("qclub_admin_access_token_v2") || ""; } catch {}
+                          await fetch(
+                            `/api/snooker/v1/tournaments/draw/${encodeURIComponent(currentTournament.id)}/reset`,
+                            {
+                              method: "POST",
+                              headers: {
+                                "Content-Type": "application/json",
+                                ...(token ? { Authorization: "Bearer " + token } : {}),
+                              },
+                              body: JSON.stringify({ reason: "Admin Reset Tournament" }),
+                            }
+                          );
+                        } catch {}
+
+                        const nextTournaments = (data.tournaments || []).map((t) =>
+                          t.id === currentTournament.id
+                            ? {
+                                ...t,
+                                participantIds: [],
+                                matches: [],
+                                leaderboard: [],
+                                winner: "",
+                                status: "upcoming",
+                              }
+                            : t
+                        );
+                        commit({ ...data, tournaments: nextTournaments });
+                      }}
+                    >
+                      Reset Tournament
+                    </button>
+                  </>
                 ) : null}
 
                 <button className="btn" type="button" onClick={() => navigate("/")}>
