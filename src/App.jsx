@@ -10192,10 +10192,83 @@ function TournamentRegister({ data, admin, commit, startPayment, activeTournamen
                       <div
                         key={p.id || idx}
                         className="badge"
-                        style={{ justifyContent: "flex-start", padding: "10px 12px" }}
+                        style={{ justifyContent: "space-between", alignItems: "center", padding: "10px 12px", gap: 10 }}
                       >
-                        <span className="dot" />
-                        {p.name}
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                          <span className="dot" />
+                          {p.name}
+                        </span>
+                        {admin ? (
+                          <button
+                            type="button"
+                            className="btn secondary"
+                            style={{ padding: "4px 10px", fontSize: 12 }}
+                            onClick={async () => {
+                              const matches = Array.isArray(currentTournament.matches) ? currentTournament.matches : [];
+                              const playedOrLive = matches.some(
+                                (m) =>
+                                  (m?.p1 === p.id || m?.p2 === p.id) &&
+                                  (m?.status === "live" || m?.status === "done" || String(m?.winner || "").trim())
+                              );
+                              if (playedOrLive) {
+                                alert(
+                                  `Cannot remove ${p.name}: they already have a live or completed match. Use Walkover in Fixtures Manager instead.`
+                                );
+                                return;
+                              }
+
+                              let activeDrawStatus = null;
+                              try {
+                                const drawRes = await fetch(
+                                  `/api/snooker/v1/tournaments/draw/${encodeURIComponent(currentTournament.id)}`,
+                                  { cache: "no-store" }
+                                );
+                                const drawPayload = await drawRes.json();
+                                activeDrawStatus = drawPayload?.session?.status || null;
+                              } catch {
+                                // Proceed with local fixture check if draw status check is offline
+                              }
+
+                              if (activeDrawStatus === "locked") {
+                                alert(
+                                  `Cannot remove ${p.name}: the tournament draw is locked. Use Authorized Redraw in /tournament-draw or mark as Walkover.`
+                                );
+                                return;
+                              }
+
+                              const hasScheduledFixtures = matches.some((m) => m?.p1 === p.id || m?.p2 === p.id);
+                              const warnings = [
+                                `Remove "${p.name}" from ${currentTournament.name || "this tournament"}?`,
+                                "Their club player profile and past tournament history will be preserved.",
+                              ];
+                              if (activeDrawStatus) {
+                                warnings.push("Note: An active draw exists — run an Authorized Redraw in /tournament-draw afterward.");
+                              }
+                              if (hasScheduledFixtures) {
+                                warnings.push("Note: Existing scheduled fixtures include this player and should be regenerated.");
+                              }
+                              warnings.push("Note: Any paid entry fee refund must be processed separately in QclubLedger / Cashfree.");
+
+                              if (!window.confirm(warnings.join("\n\n"))) return;
+
+                              const nextTournaments = (data.tournaments || []).map((t) => {
+                                if (t.id !== currentTournament.id) return t;
+                                const currentIds = Array.isArray(t.participantIds) ? t.participantIds : [];
+                                return {
+                                  ...t,
+                                  participantIds: currentIds.filter((id) => id !== p.id),
+                                };
+                              });
+
+                              commit({
+                                ...data,
+                                tournaments: nextTournaments,
+                              });
+                            }}
+                          >
+                            Remove
+                          </button>
+                        ) : null}
                       </div>
                     ))}
                   </div>
