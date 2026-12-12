@@ -6,6 +6,7 @@ import { createClient } from "@supabase/supabase-js";
 import { publicContent as cmsPublicContent, saveContent as saveCmsContent } from "./security/foundation.js";
 import { cancelStaffShift, clockStaffAttendance, createStaffExpense, createStaffShift, staffOpsSnapshot, voidStaffExpense } from "./security/staff-operations.js";
 import { QCLUB_BUILD_VERSION, QCLUB_BUILD_GENERATED_AT } from "../generated/qclub-build-version.js";
+import { handleTournamentDrawAndDisplayRoutes } from "./draw/draw-api.js";
 
 const API_VERSION = "snooker-v1";
 const CURRENCY = "INR";
@@ -7009,6 +7010,18 @@ export async function handleSnookerV1(req, res, rawPath = "") {
     if (parts[0] === "table-public" && parts[1] === "request-status" && parts[2] && parts[3] === "orders" && parts.length === 4 && method === "POST") return await createPublicTableOrder(req,res,parts[2]);
     if (parts[0] === "match-live" && parts[1] && parts.length === 2 && method === "GET") return await publicSnookerMatchLive(req, res, parts[1]);
     if (parts[0] === "match-live" && parts[1] && parts.length === 2 && method === "POST") return await publishSnookerMatchLive(req, res, parts[1]);
+    if (parts[0] === "tournaments" && (parts[1] === "draw" || parts[1] === "display")) {
+      return await handleTournamentDrawAndDisplayRoutes({
+        req,
+        res,
+        method,
+        parts,
+        getSupabaseAdmin,
+        requireAuth,
+        json,
+        safeText,
+      });
+    }
     if (parts[0] === "qchase-live" && parts[1] && parts.length === 2 && method === "GET") return await publicQchaseLive(req, res, parts[1]);
     if (parts[0] === "qchase-live" && parts[1] && parts.length === 2 && method === "POST") return await publishQchaseLive(req, res, parts[1]);
     if (parts[0] === "qchase-live" && parts[1] && parts[2] === "start" && parts.length === 3 && method === "POST") return await qchaseEngineStart(req, res, parts[1]);

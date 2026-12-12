@@ -149,6 +149,14 @@ Purpose: authoritative map of every named client-side Q Club route after the V2 
 | `/qclubpay` | Alias | Public/Controlled | Hidden | Alias | → /QclubPay |
 | `/QclubQr` | Payment | Public/Controlled | Hidden | Canonical | QR payment page |
 | `/qclubqr` | Alias | Public/Controlled | Hidden | Alias | → /QclubQr |
+| `/tournament-draw` | Tournament Draw | Staff/Admin | Hidden | Canonical | Cryptographic tournament draw ceremony & operator console |
+| `/tournament-draw-display` | Tournament Draw | Display | Hidden | Canonical | Full-screen TV draw ceremony display |
+| `/snooker/t1` | Snooker Match | Staff/Admin | Hidden | Canonical | Live snooker match scorer for Table 1 |
+| `/snooker/t2` | Snooker Match | Staff/Admin | Hidden | Canonical | Live snooker match scorer for Table 2 |
+| `/snooker/t1/display` | Snooker Match | Display | Hidden | Canonical | Live snooker TV scoreboard for Table 1 |
+| `/snooker/t2/display` | Snooker Match | Display | Hidden | Canonical | Live snooker TV scoreboard for Table 2 |
+| `/tournament/display/:tournamentId` | Tournament Display | Display | Hidden | Canonical | Tournament-wide live TV display |
+| `/tournament/overlay/:tournamentId` | Tournament Display | Display | Hidden | Canonical | Livestream lower-third broadcast overlay |
 
 ## Intentionally retired donor routes
 

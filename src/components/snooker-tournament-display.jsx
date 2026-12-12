@@ -1,0 +1,414 @@
+import React, { useEffect, useState } from "react";
+import { useParams } from "react-router-dom";
+import {
+  SNOOKER_BALL_VALUES,
+  applySnookerScoringAction,
+  createInitialSnookerMatchState,
+} from "../lib/tournament-draw-helpers";
+
+const BALL_BUTTONS = [
+  { key: "red", label: "Red +1", pts: 1, bg: "#b91c1c", fg: "#fff" },
+  { key: "yellow", label: "Yellow +2", pts: 2, bg: "#eab308", fg: "#111" },
+  { key: "green", label: "Green +3", pts: 3, bg: "#15803d", fg: "#fff" },
+  { key: "brown", label: "Brown +4", pts: 4, bg: "#78350f", fg: "#fff" },
+  { key: "blue", label: "Blue +5", pts: 5, bg: "#1d4ed8", fg: "#fff" },
+  { key: "pink", label: "Pink +6", pts: 6, bg: "#ec4899", fg: "#fff" },
+  { key: "black", label: "Black +7", pts: 7, bg: "#111827", fg: "#fff" },
+];
+
+export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, staffAdmin = false }) {
+  const key = String(tableKey).toLowerCase();
+  const [match, setMatch] = useState(() =>
+    createInitialSnookerMatchState({
+      tableKey: key,
+      tournamentId: data?.tournaments?.[0]?.id || null,
+    })
+  );
+  const [revision, setRevision] = useState(0);
+  const [statusMsg, setStatusMsg] = useState("");
+  const [conflictMsg, setConflictMsg] = useState("");
+  const [correctionReason, setCorrectionReason] = useState("");
+
+  async function loadLatest() {
+    try {
+      const res = await fetch(`/api/snooker/v1/match-live/${encodeURIComponent(key)}`, { cache: "no-store" });
+      const payload = await res.json();
+      if (payload?.ok) {
+        if (payload.snapshot) setMatch(payload.snapshot);
+        setRevision(Number(payload.revision || 0));
+        setConflictMsg("");
+      }
+    } catch {
+      setStatusMsg("Offline — reconnecting...");
+    }
+  }
+
+  useEffect(() => {
+    loadLatest();
+  }, [key]);
+
+  async function publishNext(nextSnapshot) {
+    setMatch(nextSnapshot);
+    setConflictMsg("");
+    const token = localStorage.getItem("qclub_staff_token") || "";
+    try {
+      const res = await fetch(`/api/snooker/v1/match-live/${encodeURIComponent(key)}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          expected_revision: revision,
+          snapshot: { ...nextSnapshot, tableKey: key },
+        }),
+      });
+      const payload = await res.json();
+      if (res.status === 409) {
+        setConflictMsg("Score changed on another device! Reloaded latest server state.");
+        if (payload.snapshot) setMatch(payload.snapshot);
+        setRevision(Number(payload.revision || 0));
+        return;
+      }
+      if (!res.ok || !payload.ok) {
+        setStatusMsg(payload.error || "Save failed");
+        return;
+      }
+      setRevision(Number(payload.revision || revision + 1));
+      setStatusMsg(`Saved rev #${payload.revision}`);
+    } catch {
+      setStatusMsg("Network error saving score");
+    }
+  }
+
+  if (!admin && !staffAdmin) {
+    return (
+      <main style={{ minHeight: "100vh", background: "#07120c", color: "#fff", padding: 32 }}>
+        <h1>Referee / Staff Authorization Required</h1>
+        <p>Please sign in via Staff / Admin Console to operate the table {key.toUpperCase()} scorer.</p>
+      </main>
+    );
+  }
+
+  function dispatchAction(action) {
+    const next = applySnookerScoringAction(match, { ...action, actor: admin ? "admin" : "staff" });
+    publishNext(next);
+  }
+
+  return (
+    <main style={{ minHeight: "100vh", background: "#07120c", color: "#f7fbf8", padding: 20, fontFamily: "Inter, system-ui, sans-serif" }}>
+      <div style={{ maxWidth: 1080, margin: "0 auto" }}>
+        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #294735", paddingBottom: 12 }}>
+          <div>
+            <div style={{ color: "#d9b44a", fontWeight: 800 }}>SNOOKER SCORER • TABLE {key.toUpperCase()}</div>
+            <h1 style={{ margin: 0 }}>Frame {match.currentFrame} (Best of {match.bestOfFrames})</h1>
+          </div>
+          <div style={{ textAlign: "right" }}>
+            <div>Revision #{revision}</div>
+            <div style={{ color: "#7df0ad", fontSize: 13 }}>{statusMsg}</div>
+          </div>
+        </header>
+
+        {conflictMsg ? (
+          <div style={{ marginTop: 12, padding: 12, borderRadius: 10, background: "#7f1d1d", color: "#fff", fontWeight: 700 }}>
+            {conflictMsg}
+          </div>
+        ) : null}
+
+        <section style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginTop: 16 }}>
+          {[1, 2].map((slot) => {
+            const p = slot === 1 ? match.player1 : match.player2;
+            const active = match.activePlayer === slot;
+            return (
+              <div key={slot} style={{ padding: 18, borderRadius: 14, border: active ? "2px solid #d9b44a" : "1px solid #294735", background: active ? "#123020" : "#0a1d14" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <input
+                    value={p.name}
+                    onChange={(e) => setMatch((m) => ({ ...m, [slot === 1 ? "player1" : "player2"]: { ...p, name: e.target.value } }))}
+                    style={{ fontSize: 20, fontWeight: 800, background: "transparent", color: "#fff", border: "1px solid #355943", borderRadius: 8, padding: "4px 8px" }}
+                  />
+                  <span style={{ fontSize: 22, fontWeight: 900, color: "#d9b44a" }}>Frames: {p.frames}</span>
+                </div>
+                <div style={{ fontSize: 64, fontWeight: 950, margin: "10px 0" }}>{p.score}</div>
+                <div style={{ fontSize: 13, color: "#9fb3a6" }}>
+                  Match High Break: <strong>{p.highestBreak}</strong> {active ? `• LIVE BREAK: ${match.currentBreak}` : ""}
+                </div>
+              </div>
+            );
+          })}
+        </section>
+
+        <section style={{ marginTop: 16, padding: 16, borderRadius: 14, border: "1px solid #294735", background: "#0a1d14" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+            {BALL_BUTTONS.map((b) => (
+              <button
+                key={b.key}
+                onClick={() => dispatchAction({ type: "POT", ball: b.key, points: b.pts })}
+                style={{ padding: "14px 18px", borderRadius: 10, border: "1px solid #444", background: b.bg, color: b.fg, fontWeight: 900, cursor: "pointer" }}
+              >
+                {b.label}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 14 }}>
+            <button className="btn" onClick={() => dispatchAction({ type: "END_VISIT" })}>🔄 End Visit / Switch Player</button>
+            {[4, 5, 6, 7].map((pen) => (
+              <button key={pen} className="btn" onClick={() => dispatchAction({ type: "FOUL", penalty: pen })}>
+                ⚠️ Foul +{pen}
+              </button>
+            ))}
+            <button className="btn" onClick={() => dispatchAction({ type: "UNDO" })}>↩️ Undo Last</button>
+            <button className="btn" onClick={() => dispatchAction({ type: "COMPLETE_FRAME" })}>🏁 Complete Frame</button>
+          </div>
+
+          <div style={{ display: "flex", gap: 10, marginTop: 14, flexWrap: "wrap" }}>
+            <input
+              placeholder="Audit reason for score correction..."
+              value={correctionReason}
+              onChange={(e) => setCorrectionReason(e.target.value)}
+              style={{ flex: "1 1 240px", padding: 8 }}
+            />
+            <button
+              className="btn"
+              onClick={() => {
+                if (!correctionReason.trim()) return;
+                const val = Number(prompt("Enter corrected score for active player:", String(match[match.activePlayer === 1 ? "player1" : "player2"].score)));
+                if (!Number.isFinite(val)) return;
+                dispatchAction({ type: "CORRECTION", playerSlot: match.activePlayer, newScore: val, reason: correctionReason.trim() });
+                setCorrectionReason("");
+              }}
+            >
+              📝 Audited Correction
+            </button>
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}
+
+export function SnookerTableDisplayPage({ tableKey = "t1" }) {
+  const key = String(tableKey).toLowerCase();
+  const [snapshot, setSnapshot] = useState(null);
+  const [connected, setConnected] = useState(true);
+
+  useEffect(() => {
+    let stopped = false;
+    async function poll() {
+      try {
+        const res = await fetch(`/api/snooker/v1/match-live/${encodeURIComponent(key)}`, { cache: "no-store" });
+        const payload = await res.json();
+        if (!stopped && payload?.ok) {
+          setSnapshot(payload.snapshot);
+          setConnected(true);
+        }
+      } catch {
+        if (!stopped) setConnected(false);
+      }
+    }
+    poll();
+    const t = window.setInterval(poll, 3000);
+    return () => { stopped = true; window.clearInterval(t); };
+  }, [key]);
+
+  const matchHighest = Math.max(
+    Number(snapshot?.player1?.highestBreak || 0),
+    Number(snapshot?.player2?.highestBreak || 0)
+  );
+
+  return (
+    <main style={{ minHeight: "100vh", background: "#040d08", color: "#fff", padding: 36, fontFamily: "Inter, system-ui, sans-serif" }}>
+      <div style={{ maxWidth: 1200, margin: "0 auto" }}>
+        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "2px solid #d9b44a", paddingBottom: 16 }}>
+          <div style={{ fontSize: 32, fontWeight: 950, color: "#d9b44a" }}>THE Q CLUB PASIGHAT • TABLE {key.toUpperCase()}</div>
+          <div style={{ fontWeight: 800, color: connected ? "#7df0ad" : "#ff8c8c" }}>
+            {connected ? "● LIVE SYNC" : "○ RECONNECTING..."}
+          </div>
+        </header>
+
+        {!snapshot ? (
+          <div style={{ padding: "80px 0", textAlign: "center", fontSize: 28, color: "#9fb3a6" }}>
+            Table {key.toUpperCase()} ready for next tournament match…
+          </div>
+        ) : (
+          <section style={{ marginTop: 32 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", gap: 24, alignItems: "center" }}>
+              <div style={{ padding: 28, borderRadius: 20, border: snapshot.activePlayer === 1 ? "3px solid #d9b44a" : "1px solid #294735", background: "#0a1d14", textAlign: "center" }}>
+                <div style={{ fontSize: 34, fontWeight: 900 }}>{snapshot.player1?.name}</div>
+                <div style={{ fontSize: 96, fontWeight: 950, color: "#d9b44a" }}>{snapshot.player1?.score ?? 0}</div>
+                <div style={{ fontSize: 22 }}>Frames: <strong>{snapshot.player1?.frames ?? 0}</strong> • High Break: <strong>{snapshot.player1?.highestBreak ?? 0}</strong></div>
+              </div>
+
+              <div style={{ textAlign: "center" }}>
+                <div style={{ fontSize: 20, color: "#9fb3a6", fontWeight: 800 }}>FRAME {snapshot.currentFrame}</div>
+                <div style={{ fontSize: 28, fontWeight: 950, margin: "8px 0" }}>BEST OF {snapshot.bestOfFrames}</div>
+                <div style={{ padding: "12px 20px", borderRadius: 14, background: "#143524", border: "2px solid #7df0ad", marginTop: 12 }}>
+                  <div style={{ fontSize: 13, color: "#7df0ad", fontWeight: 800 }}>CURRENT BREAK</div>
+                  <div style={{ fontSize: 48, fontWeight: 950 }}>{snapshot.currentBreak ?? 0}</div>
+                </div>
+              </div>
+
+              <div style={{ padding: 28, borderRadius: 20, border: snapshot.activePlayer === 2 ? "3px solid #d9b44a" : "1px solid #294735", background: "#0a1d14", textAlign: "center" }}>
+                <div style={{ fontSize: 34, fontWeight: 900 }}>{snapshot.player2?.name}</div>
+                <div style={{ fontSize: 96, fontWeight: 950, color: "#d9b44a" }}>{snapshot.player2?.score ?? 0}</div>
+                <div style={{ fontSize: 22 }}>Frames: <strong>{snapshot.player2?.frames ?? 0}</strong> • High Break: <strong>{snapshot.player2?.highestBreak ?? 0}</strong></div>
+              </div>
+            </div>
+
+            <div style={{ marginTop: 24, textAlign: "center", fontSize: 22, color: "#d9b44a", fontWeight: 800 }}>
+              Match Highest Break: {matchHighest}
+            </div>
+          </section>
+        )}
+      </div>
+    </main>
+  );
+}
+
+export function TournamentLiveDisplayPage() {
+  const { tournamentId } = useParams();
+  const [payload, setPayload] = useState(null);
+  const [connected, setConnected] = useState(true);
+
+  useEffect(() => {
+    let stopped = false;
+    async function load() {
+      try {
+        const res = await fetch(`/api/snooker/v1/tournaments/display/${encodeURIComponent(tournamentId)}`, { cache: "no-store" });
+        const json = await res.json();
+        if (!stopped && json?.ok) {
+          setPayload(json);
+          setConnected(true);
+        }
+      } catch {
+        if (!stopped) setConnected(false);
+      }
+    }
+    load();
+    const timer = window.setInterval(load, 4000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [tournamentId]);
+
+  const br = payload?.breakRecords;
+
+  return (
+    <main style={{ minHeight: "100vh", background: "#050f0a", color: "#f7fbf8", padding: 28, fontFamily: "Inter, system-ui, sans-serif" }}>
+      <div style={{ maxWidth: 1400, margin: "0 auto" }}>
+        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "2px solid #d9b44a", paddingBottom: 14 }}>
+          <div>
+            <div style={{ color: "#d9b44a", fontWeight: 900 }}>{payload?.tournament?.venue || "The Q Club Pasighat"} • TOURNAMENT TV</div>
+            <h1 style={{ margin: 0, fontSize: 36 }}>{payload?.tournament?.name || tournamentId}</h1>
+          </div>
+          <div style={{ fontWeight: 800, color: connected ? "#7df0ad" : "#ff8c8c" }}>
+            {connected ? "● LIVE" : "○ RECONNECTING"}
+          </div>
+        </header>
+
+        <section style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 20, marginTop: 20 }}>
+          <div style={{ padding: 18, borderRadius: 16, border: "1px solid #294735", background: "#0a1d14" }}>
+            <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Live Matches</h2>
+            {(payload?.liveMatches || []).length === 0 ? (
+              <div style={{ color: "#9fb3a6" }}>No active matches currently on tables.</div>
+            ) : (
+              <div style={{ display: "grid", gap: 12 }}>
+                {payload.liveMatches.map((m) => (
+                  <div key={m.tableKey} style={{ padding: 14, borderRadius: 12, border: "1px solid #355943", background: "#0e261a", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <div>
+                      <div style={{ fontSize: 12, color: "#d9b44a", fontWeight: 800 }}>TABLE {String(m.tableKey).toUpperCase()} • FRAME {m.currentFrame || 1}</div>
+                      <div style={{ fontSize: 22, fontWeight: 900 }}>{m.player1?.name} vs {m.player2?.name}</div>
+                    </div>
+                    <div style={{ textAlign: "right" }}>
+                      <div style={{ fontSize: 28, fontWeight: 950 }}>{m.player1?.score ?? 0} - {m.player2?.score ?? 0}</div>
+                      <div style={{ fontSize: 13, color: "#7df0ad" }}>Frames {m.player1?.frames ?? 0}-{m.player2?.frames ?? 0} • Break {m.currentBreak ?? 0}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ padding: 18, borderRadius: 16, border: "2px solid #d9b44a", background: "#12291c" }}>
+            <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Tournament High Breaks</h2>
+            <div style={{ fontSize: 48, fontWeight: 950 }}>{br?.highestScore || 0}</div>
+            <div style={{ color: "#7df0ad", fontWeight: 800 }}>
+              {(br?.highestBreak || []).map((b) => b.playerName).join(" / ") || "No breaks recorded yet"}
+            </div>
+            <div style={{ marginTop: 12, fontSize: 14, color: "#c2d4c8" }}>
+              2nd: {br?.secondScore || 0} • 3rd: {br?.thirdScore || 0}
+            </div>
+            <div style={{ marginTop: 6, fontSize: 13, color: "#9fb3a6" }}>
+              50+ Breaks: {br?.total50Plus || 0} • Centuries: {br?.totalCenturies || 0}
+            </div>
+          </div>
+        </section>
+
+        <section style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, marginTop: 20 }}>
+          <div style={{ padding: 18, borderRadius: 16, border: "1px solid #294735", background: "#0a1d14" }}>
+            <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Player Leaderboard</h2>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr style={{ textAlign: "left", borderBottom: "1px solid #294735", color: "#9fb3a6" }}>
+                  <th>#</th><th>Player</th><th>P</th><th>W</th><th>FW</th><th>HB</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(payload?.leaderboard || []).slice(0, 10).map((r) => (
+                  <tr key={r.playerId} style={{ borderBottom: "1px solid #163324" }}>
+                    <td>{r.position}</td><td><strong>{r.playerName}</strong></td><td>{r.matchesPlayed}</td><td>{r.matchesWon}</td><td>{r.framesWon}</td><td>{r.highestBreak}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div style={{ padding: 18, borderRadius: 16, border: "1px solid #294735", background: "#0a1d14" }}>
+            <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Announcements & Fixtures</h2>
+            {(payload?.announcements || []).map((a) => (
+              <div key={a.id} style={{ padding: "8px 0", borderBottom: "1px solid #163324" }}>📢 {a.text}</div>
+            ))}
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}
+
+export function TournamentLivestreamOverlay() {
+  const { tournamentId } = useParams();
+  const [payload, setPayload] = useState(null);
+
+  useEffect(() => {
+    let stopped = false;
+    async function load() {
+      try {
+        const res = await fetch(`/api/snooker/v1/tournaments/display/${encodeURIComponent(tournamentId)}`, { cache: "no-store" });
+        const json = await res.json();
+        if (!stopped && json?.ok) setPayload(json);
+      } catch {
+        // Keep last state
+      }
+    }
+    load();
+    const timer = window.setInterval(load, 2500);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, [tournamentId]);
+
+  const m = payload?.liveMatches?.[0];
+  if (!m) return null;
+
+  return (
+    <div style={{ position: "fixed", bottom: 24, left: 24, right: 24, display: "flex", justifyContent: "center", pointerEvents: "none", fontFamily: "Inter, system-ui, sans-serif" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 20, padding: "12px 24px", borderRadius: 14, background: "rgba(6, 18, 12, 0.92)", border: "2px solid #d9b44a", color: "#fff" }}>
+        <strong>{m.player1?.name}</strong>
+        <span style={{ fontSize: 24, fontWeight: 950, color: "#d9b44a" }}>{m.player1?.score ?? 0}</span>
+        <span style={{ fontSize: 14, color: "#9fb3a6" }}>({m.player1?.frames ?? 0}) — ({m.player2?.frames ?? 0})</span>
+        <span style={{ fontSize: 24, fontWeight: 950, color: "#d9b44a" }}>{m.player2?.score ?? 0}</span>
+        <strong>{m.player2?.name}</strong>
+        <span style={{ borderLeft: "1px solid #355943", paddingLeft: 16, color: "#7df0ad", fontWeight: 800 }}>
+          BREAK {m.currentBreak ?? 0} • THB {payload?.breakRecords?.highestScore ?? 0}
+        </span>
+      </div>
+    </div>
+  );
+}

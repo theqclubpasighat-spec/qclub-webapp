@@ -84,6 +84,31 @@ const TVMode = lazy(() =>
     default: module.TVMode,
   }))
 );
+const TournamentDrawCeremony = lazy(() =>
+  import("./components/tournament-draw-ceremony.jsx").then((module) => ({
+    default: module.TournamentDrawCeremony,
+  }))
+);
+const SnookerMatchScorerPage = lazy(() =>
+  import("./components/snooker-tournament-display.jsx").then((module) => ({
+    default: module.SnookerMatchScorerPage,
+  }))
+);
+const SnookerTableDisplayPage = lazy(() =>
+  import("./components/snooker-tournament-display.jsx").then((module) => ({
+    default: module.SnookerTableDisplayPage,
+  }))
+);
+const TournamentLiveDisplayPage = lazy(() =>
+  import("./components/snooker-tournament-display.jsx").then((module) => ({
+    default: module.TournamentLiveDisplayPage,
+  }))
+);
+const TournamentLivestreamOverlay = lazy(() =>
+  import("./components/snooker-tournament-display.jsx").then((module) => ({
+    default: module.TournamentLivestreamOverlay,
+  }))
+);
 const AdminPanel = lazy(() =>
   import("./components/admin-panel").then((module) => ({
     default: module.AdminPanel,
@@ -2259,11 +2284,17 @@ const scorerOnlyPaths = [
     "/qclubpay",
     "/tvdisplay",
     "/tv-display",
+    "/tournament-draw-display",
+    "/snooker/t1/display",
+    "/snooker/t2/display",
 ];
 
 const normalizedOperationalPath = (location.pathname || "/").toLowerCase().replace(/\/+$/, "") || "/";
 const scorerOnlyPathSet = new Set(scorerOnlyPaths.map((path) => path.toLowerCase().replace(/\/+$/, "") || "/"));
-const isScorerOnlyPage = scorerOnlyPathSet.has(normalizedOperationalPath);
+const isScorerOnlyPage =
+  scorerOnlyPathSet.has(normalizedOperationalPath) ||
+  normalizedOperationalPath.startsWith("/tournament/display/") ||
+  normalizedOperationalPath.startsWith("/tournament/overlay/");
 
 const [showInstallHelp, setShowInstallHelp] = useState(false);
 useEffect(() => {
@@ -3816,6 +3847,14 @@ latestDataRef.current = fresh;
   }
 />
 <Route path="/tv-display" element={<Navigate to="/tvdisplay" replace />} />
+<Route path="/tournament-draw" element={<Suspense fallback={<div style={{padding:40}}>Loading Draw Ceremony…</div>}><TournamentDrawCeremony data={data} admin={admin} /></Suspense>} />
+<Route path="/tournament-draw-display" element={<Suspense fallback={<div style={{padding:40}}>Loading Draw Display…</div>}><TournamentDrawCeremony data={data} admin={false} displayOnly /></Suspense>} />
+<Route path="/snooker/t1" element={<Suspense fallback={<div style={{padding:40}}>Loading Snooker Scorer…</div>}><SnookerMatchScorerPage tableKey="t1" data={data} admin={admin} staffAdmin={staffAdmin} /></Suspense>} />
+<Route path="/snooker/t2" element={<Suspense fallback={<div style={{padding:40}}>Loading Snooker Scorer…</div>}><SnookerMatchScorerPage tableKey="t2" data={data} admin={admin} staffAdmin={staffAdmin} /></Suspense>} />
+<Route path="/snooker/t1/display" element={<Suspense fallback={<div style={{padding:40}}>Loading Table 1 Scoreboard…</div>}><SnookerTableDisplayPage tableKey="t1" /></Suspense>} />
+<Route path="/snooker/t2/display" element={<Suspense fallback={<div style={{padding:40}}>Loading Table 2 Scoreboard…</div>}><SnookerTableDisplayPage tableKey="t2" /></Suspense>} />
+<Route path="/tournament/display/:tournamentId" element={<Suspense fallback={<div style={{padding:40}}>Loading Tournament Display…</div>}><TournamentLiveDisplayPage /></Suspense>} />
+<Route path="/tournament/overlay/:tournamentId" element={<Suspense fallback={<div style={{padding:40}}>Loading Livestream Overlay…</div>}><TournamentLivestreamOverlay /></Suspense>} />
         <Route
   path="/review-panel"
   element={

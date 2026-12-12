@@ -1,0 +1,319 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import {
+  suggestAutoGroups,
+  validateGroupConfig,
+  executeCryptographicDraw,
+  verifyDrawResult,
+  calculateGroupStandings,
+} from "../src/lib/tournament-draw-engine.js";
+import {
+  createInitialSnookerMatchState,
+  applySnookerScoringAction,
+  computeTournamentBreakRecords,
+  computeAutomaticPlayerStats,
+} from "../src/lib/tournament-draw-helpers.js";
+import { createDrawService } from "../src/server/draw/draw-service.js";
+import { sanitizePublicPlayer } from "../src/server/draw/draw-api.js";
+
+function makePlayers(count, opts = {}) {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `p_${String(i + 1).padStart(2, "0")}`,
+    name: `Player ${i + 1}`,
+    photoUrl: opts.missingPhotos && i % 2 === 0 ? null : `https://example.com/p${i + 1}.jpg`,
+    clubRegion: i % 3 === 0 ? "Pasighat" : i % 3 === 1 ? "Itanagar" : "Dibrugarh",
+    seedRank: opts.seededCount && i < opts.seededCount ? i + 1 : null,
+    isSeeded: Boolean(opts.seededCount && i < opts.seededCount),
+    registrationStatus: "registered",
+  }));
+}
+
+function createMemoryStore() {
+  const sessionsByTournament = new Map();
+  const audits = [];
+  return {
+    audits,
+    async getActiveSession(tournamentId) {
+      const list = sessionsByTournament.get(tournamentId) || [];
+      return list.find((s) => s.status !== "cancelled" && s.status !== "superseded") || null;
+    },
+    async getDrawHistory(tournamentId) {
+      return sessionsByTournament.get(tournamentId) || [];
+    },
+    async getLatestVersion(tournamentId) {
+      return (sessionsByTournament.get(tournamentId) || []).length;
+    },
+    async createSession(sessionData) {
+      const session = {
+        id: `draw_${sessionData.tournamentId}_v${sessionData.version}`,
+        createdAt: new Date().toISOString(),
+        ...sessionData,
+      };
+      const list = sessionsByTournament.get(session.tournamentId) || [];
+      list.push(session);
+      sessionsByTournament.set(session.tournamentId, list);
+      return session;
+    },
+    async lockSession(sessionId) {
+      for (const [tid, list] of sessionsByTournament.entries()) {
+        const idx = list.findIndex((s) => s.id === sessionId);
+        if (idx >= 0) {
+          list[idx] = { ...list[idx], status: "locked", lockedAt: new Date().toISOString() };
+          sessionsByTournament.set(tid, list);
+          return list[idx];
+        }
+      }
+      return null;
+    },
+    async cancelSession(sessionId, { reason, cancelledBy }) {
+      for (const [tid, list] of sessionsByTournament.entries()) {
+        sessionsByTournament.set(
+          tid,
+          list.map((s) => (s.id === sessionId ? { ...s, status: "cancelled", reason, cancelledBy } : s))
+        );
+      }
+    },
+    async appendAudit(entry) {
+      audits.push(entry);
+    },
+  };
+}
+
+test("2 groups with 10 players balanced allocation and round-robin fixtures", () => {
+  const players = makePlayers(10);
+  const groups = suggestAutoGroups({ playerCount: 10, groupCount: 2 });
+  assert.deepEqual(groups.map((g) => g.capacity), [5, 5]);
+
+  const secretHex = randomBytes(32).toString("hex");
+  const result = executeCryptographicDraw({
+    tournamentId: "tour_2x5",
+    secretHex,
+    participants: players,
+    config: { drawMode: "random", groups, separateClubRegion: true },
+  });
+
+  assert.equal(result.groups.length, 2);
+  assert.equal(result.groups[0].members.length, 5);
+  assert.equal(result.groups[1].members.length, 5);
+  assert.equal(result.drawOrder.length, 10);
+  // 5 players per group => 5 rounds * 3 matches (2 real + 1 bye) = 15 per group = 30 total
+  assert.equal(result.fixtures.length, 30);
+  assert.equal(result.fixtures.filter((f) => !f.isBye).length, 20);
+});
+
+test("7 groups with 30 players uneven capacities and missing photos", () => {
+  const players = makePlayers(30, { missingPhotos: true, seededCount: 7 });
+  const groups = suggestAutoGroups({ playerCount: 30, groupCount: 7 });
+  assert.deepEqual(groups.map((g) => g.capacity), [5, 5, 4, 4, 4, 4, 4]);
+
+  const secretHex = randomBytes(32).toString("hex");
+  const result = executeCryptographicDraw({
+    tournamentId: "tour_7x30",
+    secretHex,
+    participants: players,
+    config: { drawMode: "seeded", groups, allowUnequal: true },
+  });
+
+  assert.equal(result.drawOrder.length, 30);
+  const assignedIds = new Set(result.drawOrder.map((d) => d.playerId));
+  assert.equal(assignedIds.size, 30);
+});
+
+test("Duplicate participant prevention and group capacity validation", () => {
+  const players = makePlayers(4);
+  players.push({ ...players[0] });
+  assert.throws(
+    () =>
+      executeCryptographicDraw({
+        tournamentId: "dup_test",
+        secretHex: randomBytes(32).toString("hex"),
+        participants: players,
+        config: { drawMode: "random", groups: [{ name: "Group A", capacity: 5 }] },
+      }),
+    /DUPLICATE_PARTICIPANT/
+  );
+
+  assert.throws(
+    () => validateGroupConfig(makePlayers(4), { groups: [{ name: "A", capacity: 3 }], allowUnequal: false }),
+    /CAPACITY_MISMATCH/
+  );
+});
+
+test("Cryptographic commitment verification & replay without redraw", () => {
+  const players = makePlayers(8, { seededCount: 2 });
+  const secretHex = randomBytes(32).toString("hex");
+  const config = { drawMode: "separated_seed", groups: suggestAutoGroups({ playerCount: 8, groupCount: 2 }) };
+
+  const res = executeCryptographicDraw({
+    tournamentId: "verify_tour",
+    secretHex,
+    participants: players,
+    config,
+  });
+
+  const check = verifyDrawResult({
+    tournamentId: "verify_tour",
+    secretHex,
+    commitmentHash: res.commitmentHash,
+    participantSnapshot: res.participantSnapshot,
+    config,
+    drawOrder: res.drawOrder,
+  });
+  assert.equal(check.verified, true);
+  assert.equal(check.commitmentMatches, true);
+  assert.equal(check.orderMatches, true);
+});
+
+test("Draw service enforces ADMIN role, blocks concurrent draws, locks, and requires reason for redraw", async () => {
+  const store = createMemoryStore();
+  const service = createDrawService({
+    store,
+    generateSecret: () => randomBytes(32).toString("hex"),
+  });
+  const players = makePlayers(6);
+  const config = { drawMode: "random", groups: suggestAutoGroups({ playerCount: 6, groupCount: 2 }) };
+
+  await assert.rejects(
+    () => service.commitAndExecuteDraw({ tournamentId: "t1", actor: { role: "STAFF", staffId: "s1" }, participants: players, config }),
+    /ADMIN_REQUIRED/
+  );
+
+  const s1 = await service.commitAndExecuteDraw({
+    tournamentId: "t1",
+    actor: { role: "ADMIN", staffId: "admin-main" },
+    participants: players,
+    config,
+  });
+  assert.equal(s1.version, 1);
+
+  await assert.rejects(
+    () => service.commitAndExecuteDraw({ tournamentId: "t1", actor: { role: "ADMIN", staffId: "admin-main" }, participants: players, config }),
+    /ACTIVE_DRAW_ALREADY_EXISTS/
+  );
+
+  const locked = await service.lockDraw({ tournamentId: "t1", actor: { role: "ADMIN", staffId: "admin-main" } });
+  assert.equal(locked.status, "locked");
+
+  await assert.rejects(
+    () => service.cancelAndRedraw({ tournamentId: "t1", actor: { role: "ADMIN", staffId: "admin-main" }, reason: "", participants: players, config }),
+    /REDRAW_REASON_REQUIRED/
+  );
+
+  const s2 = await service.cancelAndRedraw({
+    tournamentId: "t1",
+    actor: { role: "ADMIN", staffId: "admin-main" },
+    reason: "Player withdrew prior to opening match",
+    participants: players,
+    config,
+  });
+  assert.equal(s2.version, 2);
+  const history = await store.getDrawHistory("t1");
+  assert.equal(history.length, 2);
+  assert.equal(history[0].status, "cancelled");
+  assert.equal(service.verifySession(s2).verified, true);
+});
+
+test("Knockout bracket with byes and group standings unresolved tie detection", () => {
+  const players = makePlayers(6, { seededCount: 2 });
+  const ko = executeCryptographicDraw({
+    tournamentId: "ko_6",
+    secretHex: randomBytes(32).toString("hex"),
+    participants: players,
+    config: { drawMode: "knockout" },
+  });
+  assert.equal(ko.groups[0].capacity, 8);
+  assert.equal(ko.fixtures.filter((f) => f.roundNumber === 1 && f.isBye).length, 2);
+
+  const members = [
+    { playerId: "p1", playerName: "A" },
+    { playerId: "p2", playerName: "B" },
+  ];
+  const standings = calculateGroupStandings({ members, fixtures: [] });
+  assert.equal(standings[0].unresolvedTie, true);
+  assert.deepEqual(standings[0].tiedWith, ["p2"]);
+});
+
+test("Snooker scoring, break tracking, records, undo, correction, and automatic player stats", () => {
+  let m1 = createInitialSnookerMatchState({
+    matchId: "m1",
+    tournamentId: "qclub_open",
+    tableKey: "t1",
+    bestOfFrames: 3,
+    player1: { id: "p1", name: "Rohan" },
+    player2: { id: "p2", name: "Taro" },
+  });
+
+  // Pot red + black => live break 8, NOT yet in completedBreaks
+  m1 = applySnookerScoringAction(m1, { type: "POT", ball: "red" });
+  m1 = applySnookerScoringAction(m1, { type: "POT", ball: "black" });
+  assert.equal(m1.currentBreak, 8);
+  assert.equal(m1.completedBreaks.length, 0);
+
+  // Undo last pot => break back to 1
+  m1 = applySnookerScoringAction(m1, { type: "UNDO" });
+  assert.equal(m1.currentBreak, 1);
+
+  // Pot black + 50 points simulated break, then end visit
+  m1 = applySnookerScoringAction(m1, { type: "POT", ball: "black" });
+  m1 = applySnookerScoringAction(m1, { type: "POT", points: 45 });
+  m1 = applySnookerScoringAction(m1, { type: "END_VISIT" });
+  assert.equal(m1.currentBreak, 0);
+  assert.equal(m1.completedBreaks.length, 1);
+  assert.equal(m1.completedBreaks[0].breakScore, 53);
+  assert.equal(m1.player1.highestBreak, 53);
+  assert.equal(m1.activePlayer, 2);
+
+  // Audited correction
+  m1 = applySnookerScoringAction(m1, {
+    type: "CORRECTION",
+    playerSlot: 1,
+    newScore: 50,
+    reason: "Foul adjustment",
+    actor: "admin-main",
+  });
+  assert.equal(m1.player1.score, 50);
+  assert.equal(m1.auditLog.some((e) => e.type === "CORRECTION" && e.previousValue === 53 && e.newValue === 50), true);
+
+  // Complete two frames for player 1 => match completed
+  m1 = applySnookerScoringAction(m1, { type: "COMPLETE_FRAME", winnerSlot: 1 });
+  m1 = applySnookerScoringAction(m1, { type: "COMPLETE_FRAME", winnerSlot: 1 });
+  assert.equal(m1.status, "completed");
+  assert.equal(m1.player1.frames, 2);
+
+  const records = computeTournamentBreakRecords([
+    ...m1.completedBreaks,
+    { playerId: "p2", playerName: "Taro", breakScore: 53 },
+    { playerId: "p3", playerName: "Kime", breakScore: 102 },
+  ]);
+  assert.equal(records.highestScore, 102);
+  assert.equal(records.secondScore, 53);
+  assert.equal(records.secondHighest.length, 2); // tied 53
+  assert.equal(records.totalCenturies, 1);
+  assert.equal(records.total50Plus, 3);
+
+  const stats = computeAutomaticPlayerStats({
+    players: [{ id: "p1", name: "Rohan" }, { id: "p2", name: "Taro" }],
+    matches: [m1],
+    completedBreaks: m1.completedBreaks,
+  });
+  assert.equal(stats[0].playerId, "p1");
+  assert.equal(stats[0].matchesWon, 1);
+  assert.equal(stats[0].winPercentage, 100);
+  assert.equal(stats[0].highestBreak, 53);
+});
+
+test("Public display sanitization strips private player contact info", () => {
+  const sanitized = sanitizePublicPlayer({
+    id: "p1",
+    name: "Rohan",
+    phone: "9876543210",
+    email: "rohan@example.com",
+    notes: "VIP",
+    photoUrl: "https://example.com/a.jpg",
+  });
+  assert.equal("phone" in sanitized, false);
+  assert.equal("email" in sanitized, false);
+  assert.equal("notes" in sanitized, false);
+  assert.equal(sanitized.name, "Rohan");
+});

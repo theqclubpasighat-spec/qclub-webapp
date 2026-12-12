@@ -1,0 +1,567 @@
+/**
+ * Browser-safe pure helpers for Q Club Tournament Draw of Lots,
+ * Group/Knockout Fixtures, Standings, Snooker Break Tracking,
+ * and Automatic Tournament Player Statistics.
+ *
+ * Zero Node.js built-in imports — safe for Vite browser bundles and Node.js tests.
+ */
+
+export const VALID_REGISTRATION_STATUSES = new Set(["registered", "approved", "confirmed", "paid"]);
+
+export const SNOOKER_BALL_VALUES = Object.freeze({
+  red: 1,
+  yellow: 2,
+  green: 3,
+  brown: 4,
+  blue: 5,
+  pink: 6,
+  black: 7,
+});
+
+export function normalizeParticipants(rawPlayers = []) {
+  if (!Array.isArray(rawPlayers) || rawPlayers.length === 0) {
+    throw new Error("NO_REGISTERED_PARTICIPANTS");
+  }
+  const seen = new Set();
+  const normalized = [];
+  for (const p of rawPlayers) {
+    const id = String(p?.id || p?.playerId || "").trim();
+    if (!id) throw new Error("INVALID_PARTICIPANT_ID");
+    if (seen.has(id)) throw new Error(`DUPLICATE_PARTICIPANT:${id}`);
+    seen.add(id);
+
+    const status = String(p?.registrationStatus || "registered").trim().toLowerCase();
+    if (!VALID_REGISTRATION_STATUSES.has(status)) {
+      throw new Error(`INVALID_REGISTRATION_STATUS:${id}:${status}`);
+    }
+
+    const seedNum =
+      p?.seedRank !== undefined && p?.seedRank !== null && Number.isFinite(Number(p.seedRank)) && Number(p.seedRank) > 0
+        ? Math.floor(Number(p.seedRank))
+        : null;
+
+    normalized.push({
+      id,
+      name: String(p?.name || "Player").trim(),
+      photoUrl: String(p?.photoUrl || p?.photo || "").trim() || null,
+      clubRegion: String(p?.clubRegion || p?.city || p?.location || "").trim() || null,
+      seedRank: seedNum,
+      isSeeded: Boolean(p?.isSeeded || seedNum !== null),
+      ranking: p?.ranking !== undefined && p?.ranking !== null ? Number(p.ranking) : null,
+      registrationStatus: status,
+    });
+  }
+  normalized.sort((a, b) => a.id.localeCompare(b.id));
+  return normalized;
+}
+
+export function suggestAutoGroups({
+  playerCount,
+  groupCount,
+  minSize = 2,
+  maxSize = 16,
+}) {
+  const n = Math.floor(Number(playerCount));
+  const g = Math.floor(Number(groupCount));
+  if (!Number.isFinite(n) || n < 1) throw new Error("INVALID_PLAYER_COUNT");
+  if (!Number.isFinite(g) || g < 1 || g > n) throw new Error("INVALID_GROUP_COUNT");
+
+  const base = Math.floor(n / g);
+  const rem = n % g;
+  const groups = [];
+  for (let i = 0; i < g; i++) {
+    const cap = base + (i < rem ? 1 : 0);
+    if (cap < minSize || cap > maxSize) {
+      throw new Error(`GROUP_CAPACITY_OUT_OF_BOUNDS:Group_${i + 1}=${cap}`);
+    }
+    groups.push({
+      name: `Group ${String.fromCharCode(65 + i)}`,
+      capacity: cap,
+      sortOrder: i + 1,
+    });
+  }
+  return groups;
+}
+
+export function validateGroupConfig(participants, config = {}) {
+  const groups = Array.isArray(config.groups) ? config.groups : [];
+  if (groups.length === 0) throw new Error("NO_GROUPS_CONFIGURED");
+
+  const names = new Set();
+  let totalCapacity = 0;
+  const capacities = [];
+
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i];
+    const name = String(g?.name || "").trim();
+    const cap = Math.floor(Number(g?.capacity));
+    if (!name) throw new Error(`INVALID_GROUP_NAME:${i}`);
+    if (names.has(name)) throw new Error(`DUPLICATE_GROUP_NAME:${name}`);
+    names.add(name);
+    if (!Number.isFinite(cap) || cap < 0) throw new Error(`INVALID_GROUP_CAPACITY:${name}`);
+    totalCapacity += cap;
+    capacities.push(cap);
+  }
+
+  if (config.allowUnequal === false && new Set(capacities).size > 1) {
+    throw new Error("UNEQUAL_GROUP_SIZES_NOT_ALLOWED");
+  }
+
+  const allowEmptySlots = Boolean(config.allowEmptySlots);
+  if (!allowEmptySlots && totalCapacity !== participants.length) {
+    throw new Error(`CAPACITY_MISMATCH:capacity=${totalCapacity},players=${participants.length}`);
+  }
+  if (allowEmptySlots && totalCapacity < participants.length) {
+    throw new Error(`INSUFFICIENT_CAPACITY:capacity=${totalCapacity},players=${participants.length}`);
+  }
+
+  return groups.map((g, idx) => ({
+    name: String(g.name).trim(),
+    capacity: Math.floor(Number(g.capacity)),
+    sortOrder: g.sortOrder ?? idx + 1,
+  }));
+}
+
+export function generateGroupRoundRobinFixtures(groupName, members) {
+  const list = members.map((m) => m.playerId);
+  if (list.length < 2) return [];
+  if (list.length % 2 === 1) {
+    list.push(null); // BYE sentinel
+  }
+
+  const n = list.length;
+  const rounds = n - 1;
+  const half = n / 2;
+  const fixtures = [];
+  const seenPairs = new Set();
+
+  let rotating = list.slice(1);
+  const fixed = list[0];
+
+  for (let r = 1; r <= rounds; r++) {
+    const roundPlayers = [fixed, ...rotating];
+    for (let i = 0; i < half; i++) {
+      const p1 = roundPlayers[i];
+      const p2 = roundPlayers[n - 1 - i];
+      if (!p1 && !p2) continue;
+
+      const isBye = !p1 || !p2;
+      if (!isBye) {
+        const pairKey = [p1, p2].sort().join("::");
+        if (seenPairs.has(pairKey)) {
+          throw new Error(`DUPLICATE_FIXTURE_DETECTED:${pairKey}`);
+        }
+        seenPairs.add(pairKey);
+      }
+
+      fixtures.push({
+        groupName,
+        stage: "group",
+        roundNumber: r,
+        matchNumber: i + 1,
+        player1Id: p1,
+        player2Id: p2,
+        isBye,
+        status: isBye ? "completed" : "scheduled",
+        winnerId: isBye ? (p1 || p2) : null,
+      });
+    }
+    rotating = [rotating[rotating.length - 1], ...rotating.slice(0, rotating.length - 1)];
+  }
+  return fixtures;
+}
+
+export function generateKnockoutFixtures(slots, bracketSize) {
+  const fixtures = [];
+  const stageName = (size) => {
+    if (size === 2) return "final";
+    if (size === 4) return "semifinal";
+    if (size === 8) return "quarterfinal";
+    if (size === 16) return "round_of_16";
+    return "knockout";
+  };
+
+  let roundNum = 1;
+  let roundMatchCount = bracketSize / 2;
+  const currentSlots = slots;
+
+  while (roundMatchCount >= 1) {
+    const stage = stageName(roundMatchCount * 2);
+    for (let m = 0; m < roundMatchCount; m++) {
+      const p1 = roundNum === 1 ? currentSlots[m * 2]?.id || null : null;
+      const p2 = roundNum === 1 ? currentSlots[m * 2 + 1]?.id || null : null;
+      const isBye = roundNum === 1 && ((p1 && !p2) || (!p1 && p2));
+      fixtures.push({
+        groupName: "Knockout Bracket",
+        stage,
+        roundNumber: roundNum,
+        matchNumber: m + 1,
+        player1Id: p1,
+        player2Id: p2,
+        isBye,
+        status: isBye ? "completed" : "scheduled",
+        winnerId: isBye ? (p1 || p2) : null,
+      });
+    }
+    roundMatchCount /= 2;
+    roundNum += 1;
+  }
+
+  return fixtures;
+}
+
+export function calculateGroupStandings({
+  members = [],
+  fixtures = [],
+  tieBreakOrder = ["points", "framesDiff", "framesWon", "highestBreak"],
+  pointsPerWin = 2,
+  qualifyCount = 2,
+}) {
+  const stats = new Map();
+  for (const m of members) {
+    stats.set(m.playerId, {
+      playerId: m.playerId,
+      playerName: m.playerName,
+      played: 0,
+      wins: 0,
+      losses: 0,
+      framesWon: 0,
+      framesLost: 0,
+      framesDiff: 0,
+      points: 0,
+      highestBreak: 0,
+    });
+  }
+
+  for (const f of fixtures) {
+    if (f.isBye || f.status !== "completed" || !f.player1Id || !f.player2Id) continue;
+    const s1 = stats.get(f.player1Id);
+    const s2 = stats.get(f.player2Id);
+    if (!s1 || !s2) continue;
+
+    const sc1 = Number(f.score1 || 0);
+    const sc2 = Number(f.score2 || 0);
+    const hb1 = Number(f.highestBreak1 || 0);
+    const hb2 = Number(f.highestBreak2 || 0);
+
+    s1.played += 1;
+    s2.played += 1;
+    s1.framesWon += sc1;
+    s1.framesLost += sc2;
+    s2.framesWon += sc2;
+    s2.framesLost += sc1;
+    s1.highestBreak = Math.max(s1.highestBreak, hb1);
+    s2.highestBreak = Math.max(s2.highestBreak, hb2);
+
+    if (f.winnerId === f.player1Id) {
+      s1.wins += 1;
+      s1.points += pointsPerWin;
+      s2.losses += 1;
+    } else if (f.winnerId === f.player2Id) {
+      s2.wins += 1;
+      s2.points += pointsPerWin;
+      s1.losses += 1;
+    }
+  }
+
+  for (const s of stats.values()) {
+    s.framesDiff = s.framesWon - s.framesLost;
+  }
+
+  const list = Array.from(stats.values());
+  list.sort((a, b) => {
+    for (const rule of tieBreakOrder) {
+      const diff = (b[rule] || 0) - (a[rule] || 0);
+      if (diff !== 0) return diff;
+    }
+    return a.playerId.localeCompare(b.playerId);
+  });
+
+  const tieKey = (row) => tieBreakOrder.map((r) => String(row[r] || 0)).join("|");
+  const groupsByKey = new Map();
+  for (const row of list) {
+    const k = tieKey(row);
+    if (!groupsByKey.has(k)) groupsByKey.set(k, []);
+    groupsByKey.get(k).push(row.playerId);
+  }
+
+  return list.map((row, idx) => {
+    const tiedIds = groupsByKey.get(tieKey(row)) || [];
+    const unresolvedTie = tiedIds.length > 1;
+    return {
+      ...row,
+      rank: idx + 1,
+      qualificationStatus: idx < qualifyCount ? "QUALIFIED" : "ELIMINATED",
+      unresolvedTie,
+      tiedWith: unresolvedTie ? tiedIds.filter((id) => id !== row.playerId) : [],
+    };
+  });
+}
+
+// ============================================================================
+// LIVE SNOOKER SCOREBOARD, BREAK TRACKING & AUTOMATIC PLAYER STATS
+// ============================================================================
+
+export function createInitialSnookerMatchState({
+  matchId = "match_1",
+  tournamentId = null,
+  tableKey = "t1",
+  venue = "The Q Club Pasighat",
+  bestOfFrames = 3,
+  player1 = { id: "p1", name: "Player 1" },
+  player2 = { id: "p2", name: "Player 2" },
+}) {
+  return {
+    matchId,
+    tournamentId,
+    tableKey: String(tableKey || "t1").toLowerCase(),
+    venue,
+    bestOfFrames: Math.max(1, Math.floor(Number(bestOfFrames) || 3)),
+    status: "live", // scheduled | ready | live | frame_completed | completed | suspended | abandoned
+    currentFrame: 1,
+    activePlayer: 1, // 1 | 2
+    player1: { id: player1.id, name: player1.name, frames: 0, score: 0, highestBreak: 0, totalPoints: 0 },
+    player2: { id: player2.id, name: player2.name, frames: 0, score: 0, highestBreak: 0, totalPoints: 0 },
+    currentBreak: 0,
+    completedBreaks: [], // { playerId, playerName, frameNumber, breakScore, isFreeBall, recordedAt }
+    frameHistory: [],
+    undoStack: [],
+    auditLog: [],
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function finalizeVisitBreak(state, nowIso) {
+  if (state.currentBreak <= 0) return state;
+  const activeKey = state.activePlayer === 1 ? "player1" : "player2";
+  const playerObj = state[activeKey];
+  const breakRecord = {
+    matchId: state.matchId,
+    tournamentId: state.tournamentId,
+    tableKey: state.tableKey,
+    playerId: playerObj.id,
+    playerName: playerObj.name,
+    frameNumber: state.currentFrame,
+    breakScore: state.currentBreak,
+    recordedAt: nowIso,
+  };
+  const nextHighest = Math.max(Number(playerObj.highestBreak || 0), state.currentBreak);
+  return {
+    ...state,
+    [activeKey]: {
+      ...playerObj,
+      highestBreak: nextHighest,
+    },
+    completedBreaks: [...state.completedBreaks, breakRecord],
+    currentBreak: 0,
+  };
+}
+
+export function applySnookerScoringAction(prevState, action) {
+  const nowIso = action?.timestamp || new Date().toISOString();
+  const actor = String(action?.actor || "referee");
+
+  if (action?.type === "UNDO") {
+    if (!Array.isArray(prevState.undoStack) || prevState.undoStack.length === 0) {
+      return prevState;
+    }
+    const previousSnapshot = prevState.undoStack[prevState.undoStack.length - 1];
+    return {
+      ...previousSnapshot,
+      undoStack: prevState.undoStack.slice(0, -1),
+      auditLog: [
+        ...prevState.auditLog,
+        {
+          type: "UNDO",
+          actor,
+          reason: action?.reason || "Referee undo last action",
+          timestamp: nowIso,
+        },
+      ],
+      updatedAt: nowIso,
+    };
+  }
+
+  const snapshotForUndo = {
+    ...prevState,
+    undoStack: undefined,
+    auditLog: undefined,
+  };
+  const nextUndoStack = [...(prevState.undoStack || []).slice(-29), snapshotForUndo];
+
+  let next = {
+    ...prevState,
+    undoStack: nextUndoStack,
+    updatedAt: nowIso,
+  };
+
+  if (action?.type === "POT") {
+    const pts = Number(action.points ?? SNOOKER_BALL_VALUES[action.ball] ?? 0);
+    if (pts <= 0) return prevState;
+    const activeKey = next.activePlayer === 1 ? "player1" : "player2";
+    next[activeKey] = {
+      ...next[activeKey],
+      score: Number(next[activeKey].score || 0) + pts,
+      totalPoints: Number(next[activeKey].totalPoints || 0) + pts,
+    };
+    next.currentBreak = Number(next.currentBreak || 0) + pts;
+    next.status = "live";
+  } else if (action?.type === "FOUL") {
+    const penalty = Math.max(4, Math.min(7, Math.floor(Number(action.penalty || 4))));
+    next = finalizeVisitBreak(next, nowIso);
+    const opponentKey = next.activePlayer === 1 ? "player2" : "player1";
+    next[opponentKey] = {
+      ...next[opponentKey],
+      score: Number(next[opponentKey].score || 0) + penalty,
+      totalPoints: Number(next[opponentKey].totalPoints || 0) + penalty,
+    };
+    next.activePlayer = next.activePlayer === 1 ? 2 : 1;
+    next.status = "live";
+  } else if (action?.type === "END_VISIT" || action?.type === "SWITCH_PLAYER") {
+    next = finalizeVisitBreak(next, nowIso);
+    next.activePlayer = next.activePlayer === 1 ? 2 : 1;
+  } else if (action?.type === "COMPLETE_FRAME") {
+    next = finalizeVisitBreak(next, nowIso);
+    const s1 = Number(next.player1.score || 0);
+    const s2 = Number(next.player2.score || 0);
+    const winnerSlot = action.winnerSlot || (s1 >= s2 ? 1 : 2);
+    const f1 = Number(next.player1.frames || 0) + (winnerSlot === 1 ? 1 : 0);
+    const f2 = Number(next.player2.frames || 0) + (winnerSlot === 2 ? 1 : 0);
+    const framesToWin = Math.ceil(next.bestOfFrames / 2);
+    const matchDone = f1 >= framesToWin || f2 >= framesToWin;
+
+    next.frameHistory = [
+      ...(next.frameHistory || []),
+      {
+        frameNumber: next.currentFrame,
+        score1: s1,
+        score2: s2,
+        winnerId: winnerSlot === 1 ? next.player1.id : next.player2.id,
+      },
+    ];
+    next.player1 = { ...next.player1, frames: f1, score: matchDone ? s1 : 0 };
+    next.player2 = { ...next.player2, frames: f2, score: matchDone ? s2 : 0 };
+    next.currentFrame = matchDone ? next.currentFrame : next.currentFrame + 1;
+    next.status = matchDone ? "completed" : "frame_completed";
+  } else if (action?.type === "SET_STATUS") {
+    next.status = String(action.status || next.status);
+  } else if (action?.type === "CORRECTION") {
+    const targetKey = action.playerSlot === 2 ? "player2" : "player1";
+    const prevScore = Number(next[targetKey].score || 0);
+    const newScore = Math.max(0, Math.floor(Number(action.newScore ?? prevScore)));
+    next[targetKey] = {
+      ...next[targetKey],
+      score: newScore,
+    };
+    next.auditLog = [
+      ...(next.auditLog || []),
+      {
+        type: "CORRECTION",
+        playerSlot: action.playerSlot,
+        previousValue: prevScore,
+        newValue: newScore,
+        reason: String(action.reason || "Official score correction"),
+        actor,
+        timestamp: nowIso,
+      },
+    ];
+  }
+
+  return next;
+}
+
+export function computeTournamentBreakRecords(completedBreaks = []) {
+  const valid = (completedBreaks || []).filter((b) => Number(b?.breakScore || 0) > 0);
+  const sorted = [...valid].sort((a, b) => Number(b.breakScore) - Number(a.breakScore));
+  const distinctScores = [...new Set(sorted.map((b) => Number(b.breakScore)))];
+
+  const highestScore = distinctScores[0] || 0;
+  const secondScore = distinctScores[1] || 0;
+  const thirdScore = distinctScores[2] || 0;
+
+  return {
+    highestBreak: sorted.filter((b) => Number(b.breakScore) === highestScore),
+    secondHighest: secondScore ? sorted.filter((b) => Number(b.breakScore) === secondScore) : [],
+    thirdHighest: thirdScore ? sorted.filter((b) => Number(b.breakScore) === thirdScore) : [],
+    highestScore,
+    secondScore,
+    thirdScore,
+    total50Plus: valid.filter((b) => Number(b.breakScore) >= 50).length,
+    totalCenturies: valid.filter((b) => Number(b.breakScore) >= 100).length,
+    totalCompletedBreaks: valid.length,
+  };
+}
+
+export function computeAutomaticPlayerStats({
+  players = [],
+  matches = [],
+  completedBreaks = [],
+}) {
+  const byId = new Map();
+  for (const p of players) {
+    byId.set(p.id, {
+      playerId: p.id,
+      playerName: p.name,
+      matchesPlayed: 0,
+      matchesWon: 0,
+      matchesLost: 0,
+      framesWon: 0,
+      framesLost: 0,
+      winPercentage: 0,
+      totalPointsScored: 0,
+      highestBreak: 0,
+      breaks50Plus: 0,
+      centuries: 0,
+      totalCompletedBreaks: 0,
+      totalBreakPoints: 0,
+      averageBreak: 0,
+    });
+  }
+
+  for (const m of matches) {
+    if (m.status !== "completed" || !m.player1?.id || !m.player2?.id) continue;
+    const s1 = byId.get(m.player1.id);
+    const s2 = byId.get(m.player2.id);
+    if (!s1 || !s2) continue;
+
+    s1.matchesPlayed += 1;
+    s2.matchesPlayed += 1;
+    const f1 = Number(m.player1.frames || 0);
+    const f2 = Number(m.player2.frames || 0);
+    s1.framesWon += f1;
+    s1.framesLost += f2;
+    s2.framesWon += f2;
+    s2.framesLost += f1;
+    s1.totalPointsScored += Number(m.player1.totalPoints || 0);
+    s2.totalPointsScored += Number(m.player2.totalPoints || 0);
+
+    if (f1 > f2) {
+      s1.matchesWon += 1;
+      s2.matchesLost += 1;
+    } else if (f2 > f1) {
+      s2.matchesWon += 1;
+      s1.matchesLost += 1;
+    }
+  }
+
+  for (const b of completedBreaks) {
+    const s = byId.get(b.playerId);
+    if (!s) continue;
+    const pts = Number(b.breakScore || 0);
+    if (pts <= 0) continue;
+    s.totalCompletedBreaks += 1;
+    s.totalBreakPoints += pts;
+    s.highestBreak = Math.max(s.highestBreak, pts);
+    if (pts >= 50) s.breaks50Plus += 1;
+    if (pts >= 100) s.centuries += 1;
+  }
+
+  const rows = Array.from(byId.values()).map((s) => ({
+    ...s,
+    winPercentage: s.matchesPlayed > 0 ? Number(((s.matchesWon / s.matchesPlayed) * 100).toFixed(1)) : 0,
+    averageBreak: s.totalCompletedBreaks > 0 ? Number((s.totalBreakPoints / s.totalCompletedBreaks).toFixed(1)) : 0,
+  }));
+
+  rows.sort((a, b) => b.matchesWon - a.matchesWon || (b.framesWon - b.framesLost) - (a.framesWon - a.framesLost) || b.highestBreak - a.highestBreak);
+  return rows.map((r, i) => ({ ...r, position: i + 1 }));
+}
