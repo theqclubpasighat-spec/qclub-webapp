@@ -50,13 +50,16 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
   async function publishNext(nextSnapshot) {
     setMatch(nextSnapshot);
     setConflictMsg("");
-    const token = localStorage.getItem("qclub_staff_token") || "";
+    let token = "";
+    try {
+      token = sessionStorage.getItem("qclub_admin_access_token_v2") || "";
+    } catch {}
     try {
       const res = await fetch(`/api/snooker/v1/match-live/${encodeURIComponent(key)}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(token ? { Authorization: "Bearer " + token } : {}),
         },
         body: JSON.stringify({
           expected_revision: revision,

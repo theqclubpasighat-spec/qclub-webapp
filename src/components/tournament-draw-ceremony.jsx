@@ -209,10 +209,13 @@ export function TournamentDrawCeremony({
   }, [isPlaying, isPaused, revealedCount, session, soundEnabled]);
 
   function getAuthHeaders() {
-    const token = localStorage.getItem("qclub_staff_token") || "";
+    let token = "";
+    try {
+      token = sessionStorage.getItem("qclub_admin_access_token_v2") || "";
+    } catch {}
     return {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(token ? { Authorization: "Bearer " + token } : {}),
     };
   }
 
