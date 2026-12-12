@@ -395,7 +395,11 @@ export async function handleTournamentDrawAndDisplayRoutes({
 
     const tournamentPlayers = activeDraw?.participantSnapshot?.length
       ? activeDraw.participantSnapshot.map(sanitizePublicPlayer)
-      : allPlayers;
+      : Array.isArray(tournament?.participantIds)
+        ? tournament.participantIds
+            .map((id) => allPlayers.find((p) => p.id === id))
+            .filter(Boolean)
+        : allPlayers;
 
     const leaderboard = computeAutomaticPlayerStats({
       players: tournamentPlayers,

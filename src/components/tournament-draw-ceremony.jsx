@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useLocation, useParams } from "react-router-dom";
 import {
   generateGroupToKnockoutBracket,
   suggestAutoGroups,
@@ -31,10 +31,16 @@ export function TournamentDrawCeremony({
   displayOnly = false,
 }) {
   const params = useParams();
+  const location = useLocation();
+  const queryId = new URLSearchParams(location.search).get("id") || "";
   const tournaments = data?.tournaments || [];
   const [selectedTournamentId, setSelectedTournamentId] = useState(
-    params.tournamentId || tournaments[0]?.id || "qclub_open_2026"
+    params.tournamentId || queryId || tournaments[0]?.id || "qclub_open_2026"
   );
+  useEffect(() => {
+    const nextId = params.tournamentId || queryId;
+    if (nextId && nextId !== selectedTournamentId) setSelectedTournamentId(nextId);
+  }, [params.tournamentId, queryId]);
   const tournament = useMemo(
     () => tournaments.find((t) => t.id === selectedTournamentId) || tournaments[0] || { id: selectedTournamentId, name: "The Q Club Tournament" },
     [tournaments, selectedTournamentId]
@@ -42,9 +48,9 @@ export function TournamentDrawCeremony({
 
   const registeredPlayers = useMemo(() => {
     const all = data?.players || [];
-    const ids = Array.isArray(tournament?.participantIds) && tournament.participantIds.length > 0
+    const ids = Array.isArray(tournament?.participantIds)
       ? tournament.participantIds
-      : all.map((p) => p.id);
+      : [];
     return ids
       .map((id) => all.find((p) => p.id === id))
       .filter(Boolean)

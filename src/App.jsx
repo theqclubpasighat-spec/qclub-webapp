@@ -9631,17 +9631,24 @@ function TournamentRegister({ data, admin, commit, startPayment, activeTournamen
     activeTournament ||
     null;
 
+  const normalizeNameKey = (v) => String(v || "").replace(/\s+/g, " ").trim().toLowerCase();
+
   const registeredNames = new Set(
     ((currentTournament?.participantIds || [])
       .map((id) => players.find((p) => p.id === id)?.name || "")
-      .map((name) => String(name).trim().toLowerCase())
+      .map(normalizeNameKey)
       .filter(Boolean))
   );
 
+  const seenSelectableNames = new Set();
   const adminQuickAddOptions = uniqueSelectablePlayers
     .filter((p) => {
-      const normalized = String(p.name || "").trim().toLowerCase();
-      return normalized && !registeredNames.has(normalized);
+      const normalized = normalizeNameKey(p.name);
+      if (!normalized || registeredNames.has(normalized) || seenSelectableNames.has(normalized)) {
+        return false;
+      }
+      seenSelectableNames.add(normalized);
+      return true;
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 
@@ -10087,7 +10094,7 @@ function TournamentRegister({ data, admin, commit, startPayment, activeTournamen
                         onChange={(e) => setAdminSelectedPlayerName(e.target.value)}
                         style={{ minWidth: 220 }}
                       >
-                        <option value="">Select player / member to add</option>
+                        <option value="">Quick-add from club roster / members...</option>
                         {adminQuickAddOptions.map((p) => (
                           <option key={p.id} value={p.name}>
                             {p.name}
@@ -10286,6 +10293,22 @@ function TournamentRegister({ data, admin, commit, startPayment, activeTournamen
                       onClick={() => navigate(`/fixtures?id=${currentTournament.id}`)}
                     >
                       Open Fixtures Manager
+                    </button>
+
+                    <button
+                      className="btn secondary"
+                      type="button"
+                      onClick={() => navigate(`/tournament-draw?id=${currentTournament.id}`)}
+                    >
+                      Open Draw Ceremony
+                    </button>
+
+                    <button
+                      className="btn secondary"
+                      type="button"
+                      onClick={() => navigate(`/tournament/display/${currentTournament.id}`)}
+                    >
+                      Open Live TV Display
                     </button>
 
                     <button
