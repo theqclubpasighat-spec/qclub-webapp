@@ -16882,6 +16882,9 @@ saveMembershipReceiptOperationalRecord(membershipOperationalRecord).catch((error
 
   useEffect(() => {
     let cancelled = false;
+    let pollTimer = null;
+    let attempts = 0;
+    const MAX_ACTIVE_CHECKS = 3;
 
     async function verifyAndFulfil() {
       if (!orderIdFromUrl) {
@@ -16899,7 +16902,13 @@ saveMembershipReceiptOperationalRecord(membershipOperationalRecord).catch((error
         setTrustedPayment(orderData || null);
 
         if (!response.ok || !orderData?.verified) {
-          setStatus(orderData?.order_status === "ACTIVE" ? "checking" : "failed");
+          if (orderData?.order_status === "ACTIVE" && attempts < MAX_ACTIVE_CHECKS) {
+            attempts += 1;
+            setStatus("checking");
+            pollTimer = window.setTimeout(verifyAndFulfil, 2500);
+          } else {
+            setStatus("failed");
+          }
           return;
         }
 
@@ -16967,6 +16976,7 @@ saveMembershipReceiptOperationalRecord(membershipOperationalRecord).catch((error
 
     return () => {
       cancelled = true;
+      if (pollTimer) window.clearTimeout(pollTimer);
     };
   }, [location.search]);
 
@@ -16981,7 +16991,10 @@ saveMembershipReceiptOperationalRecord(membershipOperationalRecord).catch((error
   if (paymentContext === "food") return "/food?retry=1";
   if (paymentContext === "shop") return "/shop";
   if (paymentContext === "membership") return "/membership";
-  if (paymentContext === "tournament") return "/tournament-register";
+  if (paymentContext === "tournament") {
+    const tid = trustedTags.tournament_id || "";
+    return tid ? `/tournament-register?id=${encodeURIComponent(tid)}` : "/tournament-register";
+  }
   if (paymentContext === "booking") return "/book";
 
   const savedRetryPath = localStorage.getItem("qclub_retry_path") || "";
@@ -17089,6 +17102,17 @@ saveMembershipReceiptOperationalRecord(membershipOperationalRecord).catch((error
         {status === "checking" && (
           <>
             <h2>Checking your payment...</h2>
+            <p className="muted" style={{ marginTop: 8 }}>
+              Verifying with Cashfree. If you cancelled the payment, you can return right away.
+            </p>
+            <div className="row" style={{ marginTop: 16, gap: 8, flexWrap: "wrap" }}>
+              <button className="btn primary" onClick={() => navigate(retryPath())}>
+                Return / Try Again
+              </button>
+              <button className="btn" onClick={() => navigate("/")}>
+                Home
+              </button>
+            </div>
           </>
         )}
 
