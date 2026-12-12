@@ -6,6 +6,7 @@ import { normalizeWhatsappNumber } from "../lib/qclub-utils";
 import { isWhatsappOptedOut } from "../lib/qclub-utils";
 import { getWhatsappOptOuts } from "../lib/qclub-utils";
 import { getWhatsappMode } from "../lib/qclub-utils";
+import { buildWhatsappAuthHeaders } from "../lib/whatsapp-auth-headers";
 import { getWhatsappSettings } from "../lib/qclub-utils";
 import { tournamentDisplay } from "../lib/qclub-utils";
 function AdminCollapse({
@@ -343,9 +344,7 @@ async function sendMsg91WhatsappMessage(draft, settings = {}) {
   try {
     const res = await fetch("/api/whatsapp-send", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: buildWhatsappAuthHeaders(),
       body: JSON.stringify({
         authKey,
         senderNumber,
@@ -1050,9 +1049,7 @@ function persistWhatsappOptOuts(list) {
     try {
       const res = await fetch("/api/whatsapp-send", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: buildWhatsappAuthHeaders(),
         body: JSON.stringify(payload),
       });
 
@@ -2017,9 +2014,7 @@ window.location.reload();
 
     const res = await fetch("/api/whatsapp-send", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: buildWhatsappAuthHeaders(),
       body: JSON.stringify({
         authKey: settings.authKey,
         senderNumber: settings.senderNumber,

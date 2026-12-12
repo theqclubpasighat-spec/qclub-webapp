@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { PageShell, QClubAccessBadge } from "./page-helpers";
 import { supabase, supabaseReady } from "../supabase";
+import { buildWhatsappAuthHeaders } from "../lib/whatsapp-auth-headers";
 
 const RUMMY_DISPLAY_STORAGE_PREFIX = "qclub_rummy_snooker_display_state";
 const QCHASE_SCORESHEET_ARCHIVE_KEY = "qclub_qchase_saved_scoresheets";
@@ -1543,9 +1544,7 @@ async function sendQChaseWhatsappResult(row) {
   try {
     const response = await fetch("/api/whatsapp-send", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: buildWhatsappAuthHeaders(),
       body: JSON.stringify({
         phone,
         templateName: qChaseTemplateName(),
@@ -4115,9 +4114,7 @@ export function QChaseMonthlyReportPage({
     try {
       const response = await fetch("/api/whatsapp-send", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: buildWhatsappAuthHeaders(),
         body: JSON.stringify({
           phone,
           templateName: QCHASE_MONTHLY_TEMPLATE_NAME,

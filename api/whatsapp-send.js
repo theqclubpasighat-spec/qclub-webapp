@@ -1,3 +1,6 @@
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createClient } from "@supabase/supabase-js";
+
 const MSG91_WHATSAPP_URL =
   "https://control.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/";
 const MSG91_WHATSAPP_BULK_URL =
@@ -304,11 +307,66 @@ function buildMsg91RequestBody({ phone, templateName, templateParams }) {
   };
 }
 
+export function verifyWhatsappCallerGameToken(token = "") {
+  const secret = env("QCLUB_PAYMENT_LINK_SECRET") || env("CASHFREE_SECRET_KEY");
+  const parts = String(token || "").trim().slice(0, 1200).split(".");
+  if (!secret || parts.length !== 3) return false;
+  const [scope, expText, signature] = parts;
+  if (!["access", "final_lock"].includes(scope)) return false;
+  const expiresAt = Number(expText);
+  if (!Number.isFinite(expiresAt) || expiresAt <= Math.floor(Date.now() / 1000)) return false;
+  const expected = createHmac("sha256", secret)
+    .update("qchase-game-token|" + scope + "." + expText)
+    .digest("base64url");
+  const aa = Buffer.from(String(signature));
+  const bb = Buffer.from(String(expected));
+  return aa.length === bb.length && timingSafeEqual(aa, bb);
+}
+
+async function authorizeWhatsappCaller(req) {
+  const gameToken = String(req.headers?.["x-qclub-game-token"] || "").trim();
+  if (gameToken && verifyWhatsappCallerGameToken(gameToken)) {
+    return { ok: true, kind: "game_token" };
+  }
+
+  const rawAuth = String(req.headers?.authorization || req.headers?.Authorization || "").trim();
+  const bearerToken = rawAuth.toLowerCase().startsWith("bearer ") ? rawAuth.slice(7).trim() : "";
+  if (!bearerToken) return { ok: false };
+
+  const url = env("SUPABASE_URL") || env("VITE_SUPABASE_URL");
+  const key = env("SUPABASE_SERVICE_ROLE_KEY") || env("QCLUB_SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !key) return { ok: false };
+
+  const supabase = createClient(url, key, { auth: { persistSession: false } });
+  const tokenHash = createHash("sha256").update(bearerToken).digest("hex");
+  const { data, error } = await supabase
+    .from("snooker_auth_sessions")
+    .select("role,staff_id")
+    .eq("token_hash", tokenHash)
+    .is("revoked_at", null)
+    .gt("expires_at", new Date().toISOString())
+    .maybeSingle();
+
+  if (error || !data || !["ADMIN", "STAFF"].includes(data.role)) {
+    return { ok: false };
+  }
+  return { ok: true, kind: "staff_session", role: data.role, staffId: data.staff_id };
+}
+
 export default async function handler(req, res) {
+  res.setHeader("Cache-Control", "no-store");
   if (req.method !== "POST") {
     return res.status(405).json({
       ok: false,
       error: "Method not allowed",
+    });
+  }
+
+  const callerAuth = await authorizeWhatsappCaller(req);
+  if (!callerAuth.ok) {
+    return res.status(401).json({
+      ok: false,
+      error: "AUTH_REQUIRED",
     });
   }
 

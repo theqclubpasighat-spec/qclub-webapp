@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { PageShell, QClubAccessBadge } from "./page-helpers";
 import { supabase, supabaseReady } from "../supabase";
+import { buildWhatsappAuthHeaders } from "../lib/whatsapp-auth-headers";
 const KITTY_DISPLAY_STORAGE_PREFIX = "qclub_kitty_display_state";
 const KITTY_SCORESHEET_ARCHIVE_KEY = "qclub_kitty_saved_scoresheets";
 const QCLUB_PLAYER_PHONEBOOK_KEY = "qclub_qchase_player_phonebook";
@@ -1658,9 +1659,7 @@ async function sendKittyMonthlyWhatsapp(player) {
   try {
     const response = await fetch("/api/whatsapp-send", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: buildWhatsappAuthHeaders(),
       body: JSON.stringify({
         phone,
         templateName: KITTY_MONTHLY_TEMPLATE_NAME,
@@ -3875,9 +3874,7 @@ async function sendKittyWhatsappResult(name) {
   try {
     const response = await fetch("/api/whatsapp-send", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+      headers: buildWhatsappAuthHeaders(),
       body: JSON.stringify({
         phone,
         templateName: KITTY_RESULT_TEMPLATE_NAME,
