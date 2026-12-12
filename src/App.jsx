@@ -16155,6 +16155,7 @@ function PaymentStatus({ data, commit }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [status, setStatus] = useState("checking");
+  const [recheckCount, setRecheckCount] = useState(0);
     const [orderSaved, setOrderSaved] = useState(false);
   const [trustedPayment, setTrustedPayment] = useState(null);
   const processedRef = useRef(false);
@@ -16951,7 +16952,14 @@ saveMembershipReceiptOperationalRecord(membershipOperationalRecord).catch((error
         }
 
         if (claim?.claimAccepted === false) {
-          setStatus("checking");
+          if (attempts < MAX_ACTIVE_CHECKS) {
+            attempts += 1;
+            processedRef.current = false;
+            setStatus("checking");
+            pollTimer = window.setTimeout(verifyAndFulfil, 2500);
+          } else {
+            setStatus("failed");
+          }
           return;
         }
 
@@ -16978,7 +16986,7 @@ saveMembershipReceiptOperationalRecord(membershipOperationalRecord).catch((error
       cancelled = true;
       if (pollTimer) window.clearTimeout(pollTimer);
     };
-  }, [location.search]);
+  }, [location.search, recheckCount]);
 
 
 
@@ -17357,6 +17365,17 @@ saveMembershipReceiptOperationalRecord(membershipOperationalRecord).catch((error
             <p className="muted">Please try again to complete your order.</p>
 
             <div className="row" style={{ marginTop: 16, gap: 8, flexWrap: "wrap" }}>
+              <button
+                className="btn secondary"
+                type="button"
+                onClick={() => {
+                  processedRef.current = false;
+                  setStatus("checking");
+                  setRecheckCount((c) => c + 1);
+                }}
+              >
+                Check Payment Again
+              </button>
               <button className="btn primary" onClick={() => navigate(retryPath())}>
                 Try Again
               </button>
