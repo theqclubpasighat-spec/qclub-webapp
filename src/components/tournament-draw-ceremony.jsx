@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { suggestAutoGroups } from "../lib/tournament-draw-helpers";
+import {
+  generateGroupToKnockoutBracket,
+  suggestAutoGroups,
+} from "../lib/tournament-draw-helpers";
 
 function playTone(freq, duration = 0.12, type = "sine", gainVal = 0.08) {
   try {
@@ -59,6 +62,7 @@ export function TournamentDrawCeremony({
   const [drawMode, setDrawMode] = useState("random");
   const [separateClubRegion, setSeparateClubRegion] = useState(true);
   const [groupCount, setGroupCount] = useState(2);
+  const [qualifyPerGroup, setQualifyPerGroup] = useState(4);
   const [manualGroups, setManualGroups] = useState([]);
   const [allowUnequal, setAllowUnequal] = useState(true);
 
@@ -436,25 +440,96 @@ export function TournamentDrawCeremony({
             ) : null}
           </div>
 
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
-            {(session?.groups || manualGroups).map((g) => {
-              const members = revealedAllocations.filter((a) => a.groupName === g.name);
-              return (
-                <div key={g.name} style={{ borderRadius: 14, border: "1px solid #294735", background: "#0a1d14", padding: 16 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #294735", paddingBottom: 8 }}>
-                    <strong style={{ fontSize: 18, color: "#d9b44a" }}>{g.name}</strong>
-                    <span style={{ fontSize: 12, color: "#9fb3a6" }}>{members.length} / {g.capacity}</span>
+          <div style={{ display: "grid", gap: 18 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
+              {(session?.groups || manualGroups).map((g) => {
+                const members = revealedAllocations.filter((a) => a.groupName === g.name);
+                return (
+                  <div key={g.name} style={{ borderRadius: 14, border: "1px solid #294735", background: "#0a1d14", padding: 16 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #294735", paddingBottom: 8 }}>
+                      <strong style={{ fontSize: 18, color: "#d9b44a" }}>{g.name}</strong>
+                      <span style={{ fontSize: 12, color: "#9fb3a6" }}>{members.length} / {g.capacity}</span>
+                    </div>
+                    <ol style={{ margin: "10px 0 0", paddingLeft: 20, lineHeight: 1.8 }}>
+                      {members.map((m) => (
+                        <li key={m.playerId} style={{ fontWeight: 700 }}>
+                          {m.playerName} {m.seedRank ? <span style={{ color: "#d9b44a" }}>(Seed #{m.seedRank})</span> : null}
+                        </li>
+                      ))}
+                    </ol>
                   </div>
-                  <ol style={{ margin: "10px 0 0", paddingLeft: 20, lineHeight: 1.8 }}>
-                    {members.map((m) => (
-                      <li key={m.playerId} style={{ fontWeight: 700 }}>
-                        {m.playerName} {m.seedRank ? <span style={{ color: "#d9b44a" }}>(Seed #{m.seedRank})</span> : null}
-                      </li>
-                    ))}
-                  </ol>
+                );
+              })}
+            </div>
+
+            {session?.fixtures?.length > 0 && revealedCount >= (session?.drawOrder?.length || 0) ? (
+              <div style={{ borderRadius: 14, border: "1px solid #294735", background: "#0a1d14", padding: 18 }}>
+                <h2 style={{ margin: "0 0 12px", fontSize: 18, color: "#d9b44a" }}>
+                  Group Stage — Round-Robin Match Draw
+                </h2>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 14 }}>
+                  {(session.groups || []).map((g) => {
+                    const nameById = new Map((session.drawOrder || []).map((a) => [a.playerId, a.playerName]));
+                    const gFixtures = (session.fixtures || []).filter((f) => f.groupName === g.name);
+                    if (gFixtures.length === 0) return null;
+                    return (
+                      <div key={g.name} style={{ borderRadius: 10, border: "1px solid #355943", background: "#0e261a", padding: 12 }}>
+                        <div style={{ fontWeight: 800, color: "#7df0ad", marginBottom: 8 }}>{g.name} Matches</div>
+                        <div style={{ display: "grid", gap: 6, fontSize: 13 }}>
+                          {gFixtures.map((f, idx) => {
+                            const p1 = f.player1Id ? nameById.get(f.player1Id) || f.player1Id : "BYE";
+                            const p2 = f.player2Id ? nameById.get(f.player2Id) || f.player2Id : "BYE";
+                            return (
+                              <div key={idx} style={{ display: "flex", justifyContent: "space-between", padding: "6px 8px", borderRadius: 6, background: "#07170f" }}>
+                                <span style={{ color: "#9fb3a6" }}>R{f.roundNumber} M{f.matchNumber}</span>
+                                <strong style={{ color: f.isBye ? "#9fb3a6" : "#fff" }}>
+                                  {f.isBye ? `${p1 === "BYE" ? p2 : p1} (BYE)` : `${p1} vs ${p2}`}
+                                </strong>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
+
+                {session.drawMode !== "knockout" ? (
+                  <div style={{ marginTop: 18, borderTop: "1px solid #294735", paddingTop: 14 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
+                      <h2 style={{ margin: 0, fontSize: 18, color: "#d9b44a" }}>
+                        Knockout Progression (Quarterfinals → Semifinals → Final)
+                      </h2>
+                      {!displayOnly ? (
+                        <select
+                          value={qualifyPerGroup}
+                          onChange={(e) => setQualifyPerGroup(Number(e.target.value) || 2)}
+                          style={{ padding: "6px 10px" }}
+                        >
+                          <option value={2}>Top 2 per group → Semifinals</option>
+                          <option value={4}>Top 4 per group → Quarterfinals</option>
+                        </select>
+                      ) : null}
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12 }}>
+                      {generateGroupToKnockoutBracket({ groups: session.groups, qualifyPerGroup }).map((r) => (
+                        <div key={r.stage} style={{ borderRadius: 10, border: "1px solid #355943", background: "#0e261a", padding: 12 }}>
+                          <div style={{ fontWeight: 800, color: "#7df0ad", marginBottom: 8 }}>{r.stage}</div>
+                          <div style={{ display: "grid", gap: 8, fontSize: 13 }}>
+                            {r.matches.map((m) => (
+                              <div key={m.matchLabel} style={{ padding: "8px 10px", borderRadius: 8, background: "#07170f" }}>
+                                <div style={{ fontSize: 11, color: "#d9b44a", fontWeight: 700 }}>{m.matchLabel}</div>
+                                <div style={{ fontWeight: 800, marginTop: 2 }}>{m.p1} vs {m.p2}</div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </section>
       </div>

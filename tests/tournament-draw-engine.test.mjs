@@ -13,6 +13,7 @@ import {
   applySnookerScoringAction,
   computeTournamentBreakRecords,
   computeAutomaticPlayerStats,
+  generateGroupToKnockoutBracket,
 } from "../src/lib/tournament-draw-helpers.js";
 import { createDrawService } from "../src/server/draw/draw-service.js";
 import { sanitizePublicPlayer } from "../src/server/draw/draw-api.js";
@@ -316,4 +317,17 @@ test("Public display sanitization strips private player contact info", () => {
   assert.equal("email" in sanitized, false);
   assert.equal("notes" in sanitized, false);
   assert.equal(sanitized.name, "Rohan");
+});
+
+test("Cross-group knockout progression generates Quarterfinals -> Semifinals -> Final", () => {
+  const rounds = generateGroupToKnockoutBracket({
+    groups: [{ name: "Group A" }, { name: "Group B" }],
+    qualifyPerGroup: 4,
+  });
+  assert.deepEqual(rounds.map((r) => r.stage), ["Quarterfinal", "Semifinal", "Final"]);
+  assert.equal(rounds[0].matches.length, 4);
+  assert.equal(rounds[0].matches[0].p1, "Group A #1");
+  assert.equal(rounds[0].matches[0].p2, "Group B #4");
+  assert.equal(rounds[1].matches.length, 2);
+  assert.equal(rounds[2].matches.length, 1);
 });

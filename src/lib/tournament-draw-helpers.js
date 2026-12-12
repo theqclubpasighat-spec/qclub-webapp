@@ -565,3 +565,72 @@ export function computeAutomaticPlayerStats({
   rows.sort((a, b) => b.matchesWon - a.matchesWon || (b.framesWon - b.framesLost) - (a.framesWon - a.framesLost) || b.highestBreak - a.highestBreak);
   return rows.map((r, i) => ({ ...r, position: i + 1 }));
 }
+
+/**
+ * Generates the cross-group knockout progression bracket (Quarterfinals -> Semifinals -> Final)
+ * from group-stage qualifiers so top finishers from each group clash in knockout rounds.
+ */
+export function generateGroupToKnockoutBracket({ groups = [], qualifyPerGroup = 4 }) {
+  const validGroups = (groups || []).filter((g) => g && g.name);
+  if (validGroups.length === 0) return [];
+
+  const q = Math.max(1, Math.floor(Number(qualifyPerGroup) || 2));
+  const labels = [];
+  if (validGroups.length === 2 && q === 4) {
+    const [a, b] = [validGroups[0].name, validGroups[1].name];
+    labels.push(
+      `${a} #1`, `${b} #4`,
+      `${b} #2`, `${a} #3`,
+      `${b} #1`, `${a} #4`,
+      `${a} #2`, `${b} #3`
+    );
+  } else if (validGroups.length === 2 && q === 2) {
+    const [a, b] = [validGroups[0].name, validGroups[1].name];
+    labels.push(`${a} #1`, `${b} #2`, `${b} #1`, `${a} #2`);
+  } else {
+    for (let rank = 1; rank <= q; rank++) {
+      for (const g of validGroups) {
+        labels.push(`${g.name} #${rank}`);
+      }
+    }
+  }
+
+  let bracketSize = 2;
+  while (bracketSize < labels.length) bracketSize *= 2;
+  while (labels.length < bracketSize) labels.push("BYE");
+
+  const stageLabel = (size) => {
+    if (size === 2) return "Final";
+    if (size === 4) return "Semifinal";
+    if (size === 8) return "Quarterfinal";
+    if (size === 16) return "Round of 16";
+    return `Round of ${size}`;
+  };
+
+  const rounds = [];
+  let currentEntrants = labels;
+  let roundSize = bracketSize;
+
+  while (roundSize >= 2) {
+    const stage = stageLabel(roundSize);
+    const matches = [];
+    const nextEntrants = [];
+    for (let i = 0; i < currentEntrants.length; i += 2) {
+      const mNo = i / 2 + 1;
+      const p1 = currentEntrants[i];
+      const p2 = currentEntrants[i + 1];
+      matches.push({
+        stage,
+        matchLabel: `${stage} ${roundSize === 2 ? "" : mNo}`.trim(),
+        p1,
+        p2,
+      });
+      nextEntrants.push(`Winner ${stage} ${mNo}`);
+    }
+    rounds.push({ stage, matches });
+    currentEntrants = nextEntrants;
+    roundSize /= 2;
+  }
+
+  return rounds;
+}
