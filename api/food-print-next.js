@@ -4,14 +4,16 @@ const TABLE = "qclub_state";
 const KEY = "main";
 
 function getSupabaseClient() {
-  const url = process.env.VITE_SUPABASE_URL;
-  const anonKey = process.env.VITE_SUPABASE_ANON_KEY;
+  const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
+  const key =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.QCLUB_SUPABASE_SERVICE_ROLE_KEY;
 
-  if (!url || !anonKey) {
-    throw new Error("Missing Supabase environment variables");
+  if (!url || !key) {
+    throw new Error("Missing Supabase service role environment variables");
   }
 
-  return createClient(url, anonKey, {
+  return createClient(url, key, {
     auth: { persistSession: false },
   });
 }

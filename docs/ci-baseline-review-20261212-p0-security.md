@@ -9,9 +9,9 @@ Date: 2026-12-12
    - `api/qclub-state-write.js` now fails closed with `410 Gone` and `Cache-Control: no-store` without touching Supabase.
 2. **Removed `VITE_SUPABASE_ANON_KEY` fallback from server payment handlers**:
    - `api/create-order.js`, `api/get-order-status.js`, and `api/cashfree-webhook.js` now require `SUPABASE_SERVICE_ROLE_KEY` or `QCLUB_SUPABASE_SERVICE_ROLE_KEY` and fail closed if missing.
-3. **Hardened `api/food-print-test-order.js`**:
-   - Removed the hardcoded `qclub-test-2026` token and `VITE_SUPABASE_ANON_KEY` fallback.
-   - Endpoint now requires `QCLUB_PRINT_TEST_TOKEN` (validated with `timingSafeEqual`, returning `503` when unset) and a server service-role key.
+3. **Hardened `api/food-print-test-order.js` and `api/food-print-next.js`**:
+   - Removed the hardcoded `qclub-test-2026` token from `api/food-print-test-order.js` (requires `QCLUB_PRINT_TEST_TOKEN` via `timingSafeEqual`, returning `503` when unset).
+   - Removed `VITE_SUPABASE_ANON_KEY` fallback from both `api/food-print-test-order.js` and `api/food-print-next.js` (PrintBridge) so they work properly with `qclub_state` `anon` access revoked.
 
 ## Verification
 
