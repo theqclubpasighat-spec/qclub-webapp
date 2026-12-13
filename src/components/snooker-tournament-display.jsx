@@ -289,18 +289,38 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
             const p = slot === 1 ? match.player1 : match.player2;
             const active = match.activePlayer === slot;
             return (
-              <div key={slot} style={{ padding: 18, borderRadius: 14, border: active ? "2px solid #d9b44a" : "1px solid #294735", background: active ? "#123020" : "#0a1d14" }}>
+              <div
+                key={slot}
+                onClick={() => {
+                  if (!active) dispatchAction({ type: "SELECT_PLAYER", playerSlot: slot });
+                }}
+                title={active ? "Currently at the table" : `Click to switch to ${p.name}`}
+                style={{
+                  padding: 18,
+                  borderRadius: 14,
+                  border: active ? "2px solid #d9b44a" : "1px solid #294735",
+                  background: active ? "#123020" : "#0a1d14",
+                  cursor: active ? "default" : "pointer",
+                  transition: "border-color 120ms ease, background 120ms ease",
+                }}
+              >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <input
                     value={p.name}
+                    onClick={(e) => e.stopPropagation()}
                     onChange={(e) => setMatch((m) => ({ ...m, [slot === 1 ? "player1" : "player2"]: { ...p, name: e.target.value } }))}
                     style={{ fontSize: 20, fontWeight: 800, background: "transparent", color: "#fff", border: "1px solid #355943", borderRadius: 8, padding: "4px 8px" }}
                   />
                   <span style={{ fontSize: 22, fontWeight: 900, color: "#d9b44a" }}>Frames: {p.frames}</span>
                 </div>
                 <div style={{ fontSize: 64, fontWeight: 950, margin: "10px 0" }}>{p.score}</div>
-                <div style={{ fontSize: 13, color: "#9fb3a6" }}>
-                  Match High Break: <strong>{p.highestBreak}</strong> {active ? `• LIVE BREAK: ${match.currentBreak}` : ""}
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13, color: "#9fb3a6" }}>
+                  <span>
+                    Match High Break: <strong>{p.highestBreak}</strong> {active ? `• LIVE BREAK: ${match.currentBreak}` : ""}
+                  </span>
+                  <span style={{ fontSize: 11, fontWeight: 800, color: active ? "#fde68a" : "#64748b" }}>
+                    {active ? "● AT TABLE" : "Click box to play"}
+                  </span>
                 </div>
               </div>
             );

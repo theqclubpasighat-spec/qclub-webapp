@@ -593,9 +593,16 @@ export function applySnookerScoringAction(prevState, action) {
     if (phase !== "RED" && phase !== "FINAL_COLOURS") return prevState;
     next.freeBallActive =
       action.active !== undefined ? Boolean(action.active) : !Boolean(prevState.freeBallActive);
-  } else if (action?.type === "END_VISIT" || action?.type === "SWITCH_PLAYER") {
+  } else if (action?.type === "END_VISIT" || action?.type === "SWITCH_PLAYER" || action?.type === "SELECT_PLAYER") {
+    const targetSlot =
+      action?.type === "SELECT_PLAYER"
+        ? (Number(action.playerSlot) === 2 ? 2 : 1)
+        : (prevState.activePlayer === 1 ? 2 : 1);
+    if (action?.type === "SELECT_PLAYER" && targetSlot === prevState.activePlayer) {
+      return prevState;
+    }
     next = finalizeVisitBreak(next, nowIso);
-    next.activePlayer = next.activePlayer === 1 ? 2 : 1;
+    next.activePlayer = targetSlot;
     next.lastFoul = null;
     next.freeBallActive = false;
     if ((prevState.phase || "RED") === "COLOUR") {
