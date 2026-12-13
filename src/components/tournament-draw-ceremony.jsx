@@ -81,17 +81,45 @@ function playRevealFanfare(audioRef, step = 0) {
   });
 }
 
-function speakBroadcastAnnouncement(text, enabled = true) {
+function fadeAudioVolume(audioEl, targetVol, durationMs = 600) {
+  if (!audioEl) return;
+  try {
+    const startVol = audioEl.volume;
+    const steps = 15;
+    const stepMs = Math.max(20, Math.floor(durationMs / steps));
+    let i = 0;
+    if (audioEl._fadeTimer) window.clearInterval(audioEl._fadeTimer);
+    audioEl._fadeTimer = window.setInterval(() => {
+      i += 1;
+      const t = Math.min(1, i / steps);
+      audioEl.volume = Math.max(0, Math.min(1, startVol + (targetVol - startVol) * t));
+      if (t >= 1) {
+        window.clearInterval(audioEl._fadeTimer);
+        audioEl._fadeTimer = null;
+        if (targetVol === 0) audioEl.pause();
+      }
+    }, stepMs);
+  } catch {}
+}
+
+function speakBroadcastAnnouncement(text, enabled = true, audioEl = null) {
   try {
     if (!enabled || typeof window === "undefined" || !("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(String(text || ""));
-    utter.rate = 0.94;
-    utter.pitch = 0.92;
+    utter.rate = 1.06;
+    utter.pitch = 1.08;
     utter.volume = 1;
     const voices = window.speechSynthesis.getVoices?.() || [];
-    const preferred = voices.find((v) => /en-(GB|IN|US)/i.test(v.lang)) || voices[0];
+    const preferred =
+      voices.find((v) => /Natural|Neural|Google UK English|Google US English/i.test(v.name) && /^en/i.test(v.lang)) ||
+      voices.find((v) => /en-(GB|IN|US)/i.test(v.lang)) ||
+      voices[0];
     if (preferred) utter.voice = preferred;
+    if (audioEl && !audioEl.paused) fadeAudioVolume(audioEl, 0.2, 250);
+    utter.onend = () => {
+      if (audioEl && !audioEl.paused) fadeAudioVolume(audioEl, 0.55, 500);
+    };
     window.speechSynthesis.speak(utter);
   } catch {
     // Ignore speechSynthesis errors on restricted browsers
@@ -198,8 +226,8 @@ export function TournamentDrawCeremony({
   const [isPaused, setIsPaused] = useState(false);
   const [ceremonyPhase, setCeremonyPhase] = useState("reveal"); // "intro" (5s) | "swirl" (4s) | "reveal" (6s)
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [customMusicUrl, setCustomMusicUrl] = useState("");
-  const [customMusicName, setCustomMusicName] = useState("");
+  const [customMusicUrl, setCustomMusicUrl] = useState("/audio/draw-theme.mp3");
+  const [customMusicName, setCustomMusicName] = useState("Official Broadcast Theme");
   const [isTheaterMode, setIsTheaterMode] = useState(displayOnly);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -392,15 +420,19 @@ export function TournamentDrawCeremony({
     return () => window.cancelAnimationFrame(animId);
   }, [isPlaying, isPaused, isTheaterMode, revealedCount, ceremonyPhase]);
 
-  // Background music: plays loaded custom MP3 if provided, otherwise subtle cinema pulse
+  // Background music: plays bundled/custom orchestral MP3 with smooth fade-out for short draws & seamless loop for long draws
   useEffect(() => {
     const audioEl = bgAudioRef.current;
     if (customMusicUrl && audioEl) {
-      audioEl.volume = 0.42;
       if (isPlaying && !isPaused && soundEnabled) {
-        audioEl.play().catch(() => {});
-      } else {
-        audioEl.pause();
+        if (audioEl.paused) {
+          audioEl.volume = 0.05;
+          audioEl.play().then(() => fadeAudioVolume(audioEl, 0.55, 800)).catch(() => {});
+        } else {
+          fadeAudioVolume(audioEl, 0.55, 500);
+        }
+      } else if (!audioEl.paused) {
+        fadeAudioVolume(audioEl, 0, isPaused ? 350 : 2400);
       }
       return;
     }
@@ -420,7 +452,7 @@ export function TournamentDrawCeremony({
       const doneTimer = window.setTimeout(() => {
         setIsPlaying(false);
         if (soundEnabled) playRevealFanfare(audioRef, 1);
-        speakBroadcastAnnouncement("The official draw is complete. Best of luck to all players!", soundEnabled);
+        speakBroadcastAnnouncement("What a lineup! The official draw is complete! Let the championship begin!", soundEnabled, bgAudioRef.current);
       }, 6000);
       return () => window.clearTimeout(doneTimer);
     }
@@ -443,9 +475,9 @@ export function TournamentDrawCeremony({
           const sameGroup = session.drawOrder.slice(0, nextIdx).filter((a) => a.groupName === drawn.groupName);
           if (sameGroup.length >= 2 && sameGroup.length % 2 === 0) {
             const opp = sameGroup[sameGroup.length - 2];
-            speakBroadcastAnnouncement(`${drawn.groupName} clash: ${opp.playerName} versus ${drawn.playerName}!`, soundEnabled);
+            speakBroadcastAnnouncement(`Here we go! ${drawn.groupName} blockbuster clash! ${opp.playerName}, versus, ${drawn.playerName}!`, soundEnabled, bgAudioRef.current);
           } else {
-            speakBroadcastAnnouncement(`Drawn to ${drawn.groupName}, Slot ${drawn.slotIndex}: ${drawn.playerName}!`, soundEnabled);
+            speakBroadcastAnnouncement(`Next out of the bucket! ${drawn.groupName}, Slot ${drawn.slotIndex}: ${drawn.playerName}!`, soundEnabled, bgAudioRef.current);
           }
         }
       }, 4000);
@@ -527,10 +559,14 @@ export function TournamentDrawCeremony({
     setCeremonyPhase("intro");
     setIsPaused(false);
     setIsPlaying(true);
-    if (soundEnabled) playRevealFanfare(audioRef, 0);
+    if (bgAudioRef.current && soundEnabled) {
+      bgAudioRef.current.currentTime = 0;
+      bgAudioRef.current.play().catch(() => {});
+    }
     speakBroadcastAnnouncement(
-      `Welcome to The Q Club Snooker Open Championship at Pasighat! Let the official draw begin.`,
-      soundEnabled
+      `Ladies and gentlemen! Welcome to The Q Club Snooker Open Championship at Pasighat! Let the official draw begin!`,
+      soundEnabled,
+      bgAudioRef.current
     );
     setStatusMsg("DEMO PREVIEW: Opening announcement + 10s-per-draw dramatic ceremony started!");
   }
@@ -561,10 +597,14 @@ export function TournamentDrawCeremony({
       setIsPaused(false);
       setIsPlaying(true);
       openTheaterFullscreen();
-      if (soundEnabled) playRevealFanfare(audioRef, 0);
+      if (bgAudioRef.current && soundEnabled) {
+        bgAudioRef.current.currentTime = 0;
+        bgAudioRef.current.play().catch(() => {});
+      }
       speakBroadcastAnnouncement(
-        `Welcome to ${tournament?.name || "The Q Club Snooker Open Championship"} at Pasighat! Let the official draw begin.`,
-        soundEnabled
+        `Ladies and gentlemen! Welcome to ${tournament?.name || "The Q Club Snooker Open Championship"} at Pasighat! Let the official draw begin!`,
+        soundEnabled,
+        bgAudioRef.current
       );
       setStatusMsg("Draw committed and saved. Ceremony reveal started!");
     } catch (err) {
@@ -657,7 +697,21 @@ export function TournamentDrawCeremony({
 
   return (
     <main style={{ minHeight: "100vh", background: "radial-gradient(circle at top, #0d2a1b 0%, #050f0a 70%)", color: "#f7fbf8", padding: "24px", fontFamily: "Inter, system-ui, sans-serif" }}>
-      {customMusicUrl ? <audio ref={bgAudioRef} src={customMusicUrl} loop preload="auto" /> : null}
+      {customMusicUrl ? (
+        <audio
+          ref={bgAudioRef}
+          src={customMusicUrl}
+          loop
+          preload="auto"
+          onTimeUpdate={(e) => {
+            const el = e.currentTarget;
+            // For draws longer than 2:54, seamlessly loop the driving orchestral section (0:16 -> 2:36)
+            if (isPlaying && el.duration > 155 && el.currentTime >= 156) {
+              el.currentTime = 16;
+            }
+          }}
+        />
+      ) : null}
       {isTheaterMode ? (
         <div
           ref={theaterRef}
