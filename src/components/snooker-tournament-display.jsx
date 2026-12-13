@@ -265,7 +265,18 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
           </select>
           <select
             value={match.bestOfFrames}
-            onChange={(e) => publishNext({ ...match, bestOfFrames: Number(e.target.value) || 3 })}
+            onChange={(e) => {
+              const nextBest = Number(e.target.value) || 3;
+              const needed = Math.ceil(nextBest / 2);
+              const f1 = Number(match.player1?.frames || 0);
+              const f2 = Number(match.player2?.frames || 0);
+              const decided = f1 >= needed || f2 >= needed;
+              publishNext({
+                ...match,
+                bestOfFrames: nextBest,
+                status: decided ? "completed" : (match.status === "completed" ? "live" : match.status),
+              });
+            }}
             style={{ padding: 8 }}
           >
             <option value={1}>Best of 1</option>
@@ -329,12 +340,19 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
 
         <section style={{ marginTop: 16, padding: 16, borderRadius: 14, border: "1px solid #294735", background: "#0a1d14" }}>
           {(() => {
+            const framesToWin = Math.ceil((Number(match.bestOfFrames) || 3) / 2);
+            const f1 = Number(match.player1?.frames || 0);
+            const f2 = Number(match.player2?.frames || 0);
+            const matchDecided = match.status === "completed" || f1 >= framesToWin || f2 >= framesToWin;
+            const matchWinnerName = f1 >= f2 ? match.player1?.name : match.player2?.name;
             const phase = match.phase || "RED";
             const redsRemaining = Number(match.redsRemaining ?? (match.redsTotal || 15));
             const finalIdx = Number(match.finalColourIndex ?? 0);
             const expectedFinal = SNOOKER_FINAL_ORDER[finalIdx] || "black";
             const remainingPts = getSnookerRemainingPoints(match);
-            const ballOnText = match.freeBallActive
+            const ballOnText = matchDecided
+              ? "MATCH COMPLETE"
+              : match.freeBallActive
               ? "FREE BALL (Nominate any ball)"
               : phase === "RED"
               ? `RED (${redsRemaining} left)`
@@ -345,6 +363,7 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
               : "RE-SPOTTED BLACK";
 
             const isBallAllowed = (ballKey) => {
+              if (matchDecided) return false;
               if (match.freeBallActive) return true;
               if (phase === "RED") return ballKey === "red" && redsRemaining > 0;
               if (phase === "COLOUR") return ballKey !== "red";
@@ -355,6 +374,21 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
 
             return (
               <>
+                {matchDecided ? (
+                  <div style={{ marginBottom: 14, padding: "12px 16px", borderRadius: 12, border: "2px solid #22c55e", background: "#052e16", color: "#dcfce7", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                    <div style={{ fontSize: 14, fontWeight: 800 }}>
+                      🏆 <strong>MATCH COMPLETE:</strong> {matchWinnerName} wins {f1}–{f2} (Best of {match.bestOfFrames}). Scoring is locked.
+                    </div>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button className="btn primary" onClick={saveCompletedMatchToStandings}>
+                        💾 Save Result to Standings
+                      </button>
+                      <button className="btn" onClick={() => dispatchAction({ type: "UNDO" })}>
+                        ↩️ Undo Last Frame
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
                 <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 12, paddingBottom: 10, borderBottom: "1px solid #1e3b2b" }}>
                   <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
                     <span style={{ padding: "4px 10px", borderRadius: 999, background: "#143d27", border: "1px solid #d9b44a", color: "#fde68a", fontSize: 12, fontWeight: 900 }}>
@@ -425,7 +459,7 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
                       </button>
                     );
                   })}
-                  {phase === "COLOUR" && redsRemaining > 0 && !match.freeBallActive ? (
+                  {phase === "COLOUR" && redsRemaining > 0 && !match.freeBallActive && !matchDecided ? (
                     <button
                       className="btn"
                       style={{ padding: "10px 12px", fontSize: 12 }}
@@ -438,15 +472,16 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
                 </div>
 
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 14 }}>
-                  <button className="btn" onClick={() => dispatchAction({ type: "END_VISIT" })}>🔄 End Visit / Switch Player</button>
+                  <button className="btn" disabled={matchDecided} onClick={() => dispatchAction({ type: "END_VISIT" })}>🔄 End Visit / Switch Player</button>
                   {[4, 5, 6, 7].map((pen) => (
-                    <button key={pen} className="btn" onClick={() => dispatchAction({ type: "FOUL", penalty: pen })}>
+                    <button key={pen} className="btn" disabled={matchDecided} onClick={() => dispatchAction({ type: "FOUL", penalty: pen })}>
                       ⚠️ Foul +{pen}
                     </button>
                   ))}
                   {(phase === "RED" || phase === "FINAL_COLOURS") ? (
                     <button
                       className={`btn ${match.freeBallActive ? "primary" : ""}`}
+                      disabled={matchDecided}
                       onClick={() => dispatchAction({ type: "TOGGLE_FREE_BALL" })}
                       title="Award Free Ball after a foul when snookered on all balls on"
                     >
@@ -456,6 +491,7 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
                   {redsRemaining > 0 ? (
                     <button
                       className="btn"
+                      disabled={matchDecided}
                       onClick={() => dispatchAction({ type: "RED_GONE" })}
                       title="Decrement Reds Remaining without scoring (e.g. Red potted on a foul or knocked off table)"
                     >
@@ -465,6 +501,7 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
                   <button className="btn" onClick={() => dispatchAction({ type: "UNDO" })}>↩️ Undo Last</button>
                   <button
                     className="btn"
+                    disabled={matchDecided}
                     onClick={() => {
                       const s1 = Number(match.player1?.score || 0);
                       const s2 = Number(match.player2?.score || 0);

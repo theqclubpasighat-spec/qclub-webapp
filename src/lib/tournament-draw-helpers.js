@@ -403,6 +403,17 @@ export function applySnookerScoringAction(prevState, action) {
     };
   }
 
+  const framesToWin = Math.ceil((Number(prevState.bestOfFrames) || 3) / 2);
+  const f1Now = Number(prevState.player1?.frames || 0);
+  const f2Now = Number(prevState.player2?.frames || 0);
+  const isMatchDecided =
+    prevState.status === "completed" || f1Now >= framesToWin || f2Now >= framesToWin;
+
+  const allowedWhenCompleted = new Set(["SET_STATUS", "CORRECTION"]);
+  if (isMatchDecided && !allowedWhenCompleted.has(action?.type)) {
+    return prevState;
+  }
+
   const snapshotForUndo = {
     ...prevState,
     undoStack: undefined,

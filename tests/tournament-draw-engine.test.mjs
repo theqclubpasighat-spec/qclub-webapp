@@ -435,4 +435,32 @@ test("snooker ball-on sequence: blocks consecutive reds, enforces final colours,
   m = applySnookerScoringAction(m, { type: "SET_REDS_FORMAT", redsTotal: 10 });
   assert.equal(m.redsTotal, 10);
   assert.equal(m.redsRemaining, 10);
+
+  // Best-of-3 completion locks further scoring/frames, while UNDO still works
+  let m3 = createInitialSnookerMatchState({
+    matchId: "m-bo3-lock",
+    tournamentId: "t-bo3",
+    tableKey: "t1",
+    bestOfFrames: 3,
+    player1: { id: "p1", name: "Kamin" },
+    player2: { id: "p2", name: "Jombo" },
+  });
+  m3 = applySnookerScoringAction(m3, { type: "POT", ball: "red" });
+  m3 = applySnookerScoringAction(m3, { type: "COMPLETE_FRAME", winnerSlot: 1 }); // 1-0
+  m3 = applySnookerScoringAction(m3, { type: "POT", ball: "red" });
+  m3 = applySnookerScoringAction(m3, { type: "COMPLETE_FRAME", winnerSlot: 1 }); // 2-0 -> completed
+  assert.equal(m3.status, "completed");
+  assert.equal(m3.player1.frames, 2);
+
+  // Further POT, FOUL, or COMPLETE_FRAME must be blocked
+  const afterAttempt = applySnookerScoringAction(m3, { type: "POT", ball: "red" });
+  assert.equal(afterAttempt.status, "completed");
+  assert.equal(afterAttempt.player1.score, m3.player1.score);
+  const afterExtraFrame = applySnookerScoringAction(m3, { type: "COMPLETE_FRAME", winnerSlot: 2 });
+  assert.equal(afterExtraFrame.player2.frames, 0);
+
+  // UNDO still reverts the accidental frame completion
+  const undone = applySnookerScoringAction(m3, { type: "UNDO" });
+  assert.equal(undone.player1.frames, 1);
+  assert.notEqual(undone.status, "completed");
 });
