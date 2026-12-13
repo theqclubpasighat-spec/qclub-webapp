@@ -430,4 +430,9 @@ test("snooker ball-on sequence: blocks consecutive reds, enforces final colours,
     m = applySnookerScoringAction(m, { type: "POT", ball: c });
   }
   assert.equal(m.player1.score, 9 + 2 + 3 + 4 + 5 + 6 + 7);
+
+  // 10 Reds format
+  m = applySnookerScoringAction(m, { type: "SET_REDS_FORMAT", redsTotal: 10 });
+  assert.equal(m.redsTotal, 10);
+  assert.equal(m.redsRemaining, 10);
 });

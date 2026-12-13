@@ -346,7 +346,7 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
                   </div>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <span style={{ fontSize: 12, color: "#9fb3a6" }}>Format:</span>
-                    {[6, 15].map((cnt) => (
+                    {[6, 10, 15].map((cnt) => (
                       <button
                         key={cnt}
                         className={`btn ${(match.redsTotal || 15) === cnt ? "primary" : ""}`}

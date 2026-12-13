@@ -325,7 +325,7 @@ export function createInitialSnookerMatchState({
   player1 = { id: "p1", name: "Player 1" },
   player2 = { id: "p2", name: "Player 2" },
 }) {
-  const normalizedReds = Number(redsTotal) === 6 ? 6 : 15;
+  const normalizedReds = [6, 10, 15].includes(Number(redsTotal)) ? Number(redsTotal) : 15;
   return {
     matchId,
     tournamentId,
@@ -512,7 +512,7 @@ export function applySnookerScoringAction(prevState, action) {
       },
     ];
   } else if (action?.type === "SET_REDS_FORMAT") {
-    const normalizedReds = Number(action.redsTotal) === 6 ? 6 : 15;
+    const normalizedReds = [6, 10, 15].includes(Number(action.redsTotal)) ? Number(action.redsTotal) : 15;
     next.redsTotal = normalizedReds;
     next.redsRemaining = normalizedReds;
     next.phase = "RED";
