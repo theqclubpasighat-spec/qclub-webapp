@@ -155,6 +155,7 @@ Purpose: authoritative map of every named client-side Q Club route after the V2 
 | `/snooker/t2` | Snooker Match | Staff/Admin | Hidden | Canonical | Live snooker match scorer for Table 2 |
 | `/snooker/t1/display` | Snooker Match | Display | Hidden | Canonical | Live snooker TV scoreboard for Table 1 |
 | `/snooker/t2/display` | Snooker Match | Display | Hidden | Canonical | Live snooker TV scoreboard for Table 2 |
+| `/tournament-logistics` | Tournament Display | Staff/Admin | Public | Canonical | One-click hub for snooker scorers, tournament TVs, draw & standings |
 | `/tournament/display` | Tournament Display | Display | Hidden | Canonical | Tournament-wide live TV display (auto-selects active tournament) |
 | `/tournament/display/:tournamentId` | Tournament Display | Display | Hidden | Canonical | Tournament-wide live TV display |
 | `/tournament/overlay` | Tournament Display | Display | Hidden | Canonical | Livestream lower-third broadcast overlay (auto-selects active tournament) |

@@ -223,6 +223,7 @@ export function TopNav({ club, admin, staffAdmin, committeeAdmin, onToggleAdmin,
           <PublicLink to="/food">Q Lounge</PublicLink>
           <PublicLink to="/shop">Q Shop</PublicLink>
           <PublicLink to="/tournaments">Tournaments</PublicLink>
+          <PublicLink to="/tournament-logistics">Tournament Logistics</PublicLink>
         </nav>
 
         <button
@@ -265,6 +266,7 @@ export function TopNav({ club, admin, staffAdmin, committeeAdmin, onToggleAdmin,
         <PublicLink to="/players" onNavigate={closeMenu}>Players</PublicLink>
         <PublicLink to="/handicap" onNavigate={closeMenu}>Handicap</PublicLink>
         <PublicLink to="/tournaments" onNavigate={closeMenu}>Tournaments</PublicLink>
+        <PublicLink to="/tournament-logistics" onNavigate={closeMenu}>Tournament Logistics</PublicLink>
         <PublicLink to="/fixtures" onNavigate={closeMenu}>Fixtures</PublicLink>
         <PublicLink to="/leaderboard" onNavigate={closeMenu}>Leaderboards</PublicLink>
         <PublicLink to="/halloffame" onNavigate={closeMenu}>Hall of Fame</PublicLink>

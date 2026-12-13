@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import {
   SNOOKER_FINAL_ORDER,
   applySnookerScoringAction,
@@ -919,5 +919,114 @@ export function TournamentLivestreamOverlay({ data } = {}) {
         </span>
       </div>
     </div>
+  );
+}
+
+export function TournamentLogisticsPage({ data }) {
+  const tournaments = data?.tournaments || [];
+  const [selectedTid, setSelectedTid] = useState(tournaments[0]?.id || "");
+  const activeTid = selectedTid || tournaments[0]?.id || "";
+  const displayHref = activeTid ? `/tournament/display/${activeTid}` : "/tournament/display";
+  const overlayHref = activeTid ? `/tournament/overlay/${activeTid}` : "/tournament/overlay";
+  const drawHref = activeTid ? `/tournament-draw?id=${encodeURIComponent(activeTid)}` : "/tournament-draw";
+  const drawDisplayHref = activeTid ? `/tournament-draw-display?id=${encodeURIComponent(activeTid)}` : "/tournament-draw-display";
+
+  const sections = [
+    {
+      title: "1. Live Match Scorers (Referees)",
+      subtitle: "Open on the scoring laptop/tablet to enter points, fouls, free balls & frames.",
+      items: [
+        { label: "Table 1 Live Scorer", sub: "Liberwin 12×6 • Live scoring & break tracker", to: "/snooker/t1", badge: "T1 SCORER" },
+        { label: "Table 2 Live Scorer", sub: "Wiraka 777 12×6 • Live scoring & break tracker", to: "/snooker/t2", badge: "T2 SCORER" },
+      ],
+    },
+    {
+      title: "2. TV & Broadcast Displays",
+      subtitle: "Open full-screen on the 55-inch Hall TV, HDMI monitor, or streaming PC.",
+      items: [
+        { label: "Tournament TV Display (Both Tables)", sub: "Table 1 & Table 2 live scores, player photos, W-L, HB & upcoming matches", to: displayHref, badge: "MAIN TV" },
+        { label: "Table 1 TV Display", sub: "Dedicated scoreboard display for Table 1", to: "/snooker/t1/display", badge: "T1 TV" },
+        { label: "Table 2 TV Display", sub: "Dedicated scoreboard display for Table 2", to: "/snooker/t2/display", badge: "T2 TV" },
+        { label: "Livestream Overlay", sub: "Lower-third broadcast overlay for Facebook / YouTube live", to: overlayHref, badge: "STREAM" },
+      ],
+    },
+    {
+      title: "3. Draw, Registration & Standings",
+      subtitle: "Manage players, run the Draw of Lots ceremony, and check fixtures/standings.",
+      items: [
+        { label: "Tournament Draw Operator", sub: "Run cryptographic Draw of Lots & assign T1/T2 matches", to: drawHref, badge: "DRAW" },
+        { label: "Tournament Draw TV Display", sub: "Full-screen broadcast view for the Draw of Lots ceremony", to: drawDisplayHref, badge: "DRAW TV" },
+        { label: "Tournament Registration", sub: "Register players, upload player photos & manage entries", to: "/tournament-register", badge: "REGISTER" },
+        { label: "Fixtures & Brackets", sub: "Round-robin & knockout match schedule", to: "/fixtures", badge: "FIXTURES" },
+        { label: "Leaderboard", sub: "Tournament standings & player rankings", to: "/leaderboard", badge: "STANDINGS" },
+        { label: "Tournaments Overview", sub: "All club tournaments & rules", to: "/tournaments", badge: "EVENTS" },
+      ],
+    },
+  ];
+
+  return (
+    <main style={{ minHeight: "100vh", background: "#06120c", color: "#f6f2e8", padding: "28px 24px 60px" }}>
+      <div style={{ maxWidth: 1120, margin: "0 auto" }}>
+        <header style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 16, borderBottom: "2px solid #d9b44a", paddingBottom: 16 }}>
+          <div>
+            <div style={{ fontSize: 12, letterSpacing: "0.14em", color: "#d9b44a", fontWeight: 800 }}>THE Q CLUB PASIGHAT • TOURNAMENT CONTROL HUB</div>
+            <h1 style={{ margin: "6px 0 0", fontSize: 30, fontWeight: 950 }}>Tournament Logistics</h1>
+          </div>
+          {tournaments.length > 0 ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <label htmlFor="logistics-tid" style={{ fontSize: 13, color: "#9fb3a6", fontWeight: 700 }}>Active Tournament:</label>
+              <select
+                id="logistics-tid"
+                value={activeTid}
+                onChange={(e) => setSelectedTid(e.target.value)}
+                style={{ padding: "8px 12px", borderRadius: 8, background: "#0d2619", color: "#fff", border: "1px solid #355943", fontWeight: 700 }}
+              >
+                {tournaments.map((t) => (
+                  <option key={t.id} value={t.id}>{t.name}</option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+        </header>
+
+        <div style={{ display: "grid", gap: 24, marginTop: 24 }}>
+          {sections.map((sec) => (
+            <section key={sec.title} style={{ padding: 20, borderRadius: 16, border: "1px solid #294735", background: "#0a1d14" }}>
+              <h2 style={{ margin: 0, fontSize: 18, fontWeight: 900, color: "#fde68a" }}>{sec.title}</h2>
+              <p style={{ margin: "4px 0 16px", fontSize: 13, color: "#9fb3a6" }}>{sec.subtitle}</p>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(270px, 1fr))", gap: 12 }}>
+                {sec.items.map((item) => (
+                  <Link
+                    key={item.label}
+                    to={item.to}
+                    style={{
+                      display: "flex",
+                      flexDirection: "column",
+                      justifyContent: "space-between",
+                      gap: 8,
+                      padding: 16,
+                      borderRadius: 12,
+                      border: "1px solid #355943",
+                      background: "#0f291c",
+                      color: "#fff",
+                      textDecoration: "none",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                      <strong style={{ fontSize: 16 }}>{item.label}</strong>
+                      <span style={{ fontSize: 10, fontWeight: 900, padding: "3px 8px", borderRadius: 999, background: "#143d27", border: "1px solid #d9b44a", color: "#fde68a" }}>
+                        {item.badge}
+                      </span>
+                    </div>
+                    <span style={{ fontSize: 12, color: "#9fb3a6", lineHeight: 1.4 }}>{item.sub}</span>
+                    <span style={{ fontSize: 12, color: "#d9b44a", fontWeight: 800 }}>Open →</span>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      </div>
+    </main>
   );
 }

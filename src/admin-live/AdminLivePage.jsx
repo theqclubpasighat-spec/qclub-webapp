@@ -252,9 +252,9 @@ export default function AdminLivePage() {
 
   const current = sections[tab] || sections[0];
   const roleWorkspaceGroups = actor?.role === "STAFF"
-    ? [roleGroups[0]]
+    ? [roleGroups[0], roleGroups[1]]
     : actor?.role === "COMMITTEE"
-      ? [roleGroups[1]]
+      ? [roleGroups[2], roleGroups[1]]
       : [];
   const roleIntro = actor?.role === "STAFF"
     ? "Open the daily operational tools assigned to staff. Website editing remains Main Admin only."
@@ -283,7 +283,19 @@ export default function AdminLivePage() {
         onChange={event => setPin(event.target.value)} disabled={busy}/>
       <button className="primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
     </form> : actor.role !== "ADMIN" || actor.staff_id !== "admin-main" ? (
-      <RoleToolsOverview groups={roleWorkspaceGroups}/>
+      <>
+        {actor.role === "STAFF" ? (
+          <nav aria-label="Staff views" style={{ display: "flex", gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
+            <button type="button" aria-pressed={tab === staffOpsTab} onClick={() => setTab(staffOpsTab)}>Staff Shifts &amp; Attendance</button>
+            <button type="button" aria-pressed={tab !== staffOpsTab} onClick={() => setTab(rolesTab)}>Role Tools</button>
+          </nav>
+        ) : null}
+        {tab === staffOpsTab && actor.role === "STAFF" ? (
+          <StaffOperationsPanel client={client} actor={actor} />
+        ) : (
+          <RoleToolsOverview groups={roleWorkspaceGroups} />
+        )}
+      </>
     ) : !draft ? (
       <div className="card"><p>Website content could not be loaded.</p><button disabled={busy} onClick={() => perform(async () => accept(await client.content()))}>Retry</button></div>
     ) : <>
