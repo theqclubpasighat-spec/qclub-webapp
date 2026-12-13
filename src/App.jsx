@@ -84,27 +84,43 @@ const TVMode = lazy(() =>
     default: module.TVMode,
   }))
 );
-const TournamentDrawCeremony = lazy(() =>
+function lazyWithReload(loader) {
+  return lazy(() =>
+    loader().catch((err) => {
+      try {
+        const key = "qclub_chunk_reload_at";
+        const last = Number(sessionStorage.getItem(key) || 0);
+        if (!Number.isFinite(last) || Date.now() - last > 10000) {
+          sessionStorage.setItem(key, String(Date.now()));
+          window.location.reload();
+        }
+      } catch {}
+      throw err;
+    })
+  );
+}
+
+const TournamentDrawCeremony = lazyWithReload(() =>
   import("./components/tournament-draw-ceremony.jsx").then((module) => ({
     default: module.TournamentDrawCeremony,
   }))
 );
-const SnookerMatchScorerPage = lazy(() =>
+const SnookerMatchScorerPage = lazyWithReload(() =>
   import("./components/snooker-tournament-display.jsx").then((module) => ({
     default: module.SnookerMatchScorerPage,
   }))
 );
-const SnookerTableDisplayPage = lazy(() =>
+const SnookerTableDisplayPage = lazyWithReload(() =>
   import("./components/snooker-tournament-display.jsx").then((module) => ({
     default: module.SnookerTableDisplayPage,
   }))
 );
-const TournamentLiveDisplayPage = lazy(() =>
+const TournamentLiveDisplayPage = lazyWithReload(() =>
   import("./components/snooker-tournament-display.jsx").then((module) => ({
     default: module.TournamentLiveDisplayPage,
   }))
 );
-const TournamentLivestreamOverlay = lazy(() =>
+const TournamentLivestreamOverlay = lazyWithReload(() =>
   import("./components/snooker-tournament-display.jsx").then((module) => ({
     default: module.TournamentLivestreamOverlay,
   }))
