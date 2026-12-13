@@ -459,6 +459,22 @@ export function TournamentLiveDisplayPage() {
   const br = payload?.breakRecords;
   const t1 = payload?.liveTables?.t1;
   const t2 = payload?.liveTables?.t2;
+  const statsById = new Map((payload?.leaderboard || []).map((r) => [r.playerId, r]));
+
+  function renderStatsSubline(playerId, matchFrames, matchHb) {
+    const s = statsById.get(playerId);
+    const won = s?.matchesWon ?? 0;
+    const lost = s?.matchesLost ?? 0;
+    const fw = s?.framesWon ?? matchFrames ?? 0;
+    const fl = s?.framesLost ?? 0;
+    const hb = Math.max(Number(matchHb || 0), Number(s?.highestBreak || 0));
+    return (
+      <div style={{ fontSize: 12, color: "#c2d4c8", marginTop: 4, lineHeight: 1.4 }}>
+        <div>W: <strong style={{ color: "#7df0ad" }}>{won}</strong> • L: <strong style={{ color: "#fca5a5" }}>{lost}</strong></div>
+        <div>Frames: {fw}-{fl} • HB: <strong style={{ color: "#f2d16b" }}>{hb}</strong></div>
+      </div>
+    );
+  }
 
   return (
     <main style={{ minHeight: "100vh", background: "#050f0a", color: "#f7fbf8", padding: 28, fontFamily: "Inter, system-ui, sans-serif" }}>
@@ -491,32 +507,36 @@ export function TournamentLiveDisplayPage() {
               {m?.player1 ? (
                 <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 12 }}>
                   <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
-                    <PlayerAvatar name={m.player1.name} photoUrl={m.player1.photoUrl} size={64} />
+                    <PlayerAvatar name={m.player1.name} photoUrl={m.player1.photoUrl} size={68} />
                     <div style={{ fontSize: 20, fontWeight: 900, marginTop: 6 }}>{m.player1.name}</div>
-                    <div style={{ fontSize: 52, fontWeight: 950, color: "#f2d16b" }}>{m.player1.score ?? 0}</div>
-                    <div style={{ fontSize: 12, color: "#9fb3a6" }}>Frames: {m.player1.frames ?? 0} • HB: {m.player1.highestBreak ?? 0}</div>
+                    <div style={{ fontSize: 52, fontWeight: 950, color: "#f2d16b", lineHeight: 1.05 }}>{m.player1.score ?? 0}</div>
+                    <div style={{ fontSize: 12, color: "#7df0ad", fontWeight: 800 }}>Match Frames: {m.player1.frames ?? 0}</div>
+                    {renderStatsSubline(m.player1.id, m.player1.frames, m.player1.highestBreak)}
                   </div>
                   <div style={{ textAlign: "center" }}>
                     <div style={{ fontSize: 11, color: "#7df0ad", fontWeight: 800 }}>BREAK</div>
                     <div style={{ fontSize: 32, fontWeight: 950 }}>{m.currentBreak ?? 0}</div>
                   </div>
                   <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
-                    <PlayerAvatar name={m.player2?.name} photoUrl={m.player2?.photoUrl} size={64} />
+                    <PlayerAvatar name={m.player2?.name} photoUrl={m.player2?.photoUrl} size={68} />
                     <div style={{ fontSize: 20, fontWeight: 900, marginTop: 6 }}>{m.player2?.name}</div>
-                    <div style={{ fontSize: 52, fontWeight: 950, color: "#f2d16b" }}>{m.player2?.score ?? 0}</div>
-                    <div style={{ fontSize: 12, color: "#9fb3a6" }}>Frames: {m.player2?.frames ?? 0} • HB: {m.player2?.highestBreak ?? 0}</div>
+                    <div style={{ fontSize: 52, fontWeight: 950, color: "#f2d16b", lineHeight: 1.05 }}>{m.player2?.score ?? 0}</div>
+                    <div style={{ fontSize: 12, color: "#7df0ad", fontWeight: 800 }}>Match Frames: {m.player2?.frames ?? 0}</div>
+                    {renderStatsSubline(m.player2?.id, m.player2?.frames, m.player2?.highestBreak)}
                   </div>
                 </div>
               ) : nextForTable ? (
                 <div style={{ display: "flex", justifyContent: "space-around", alignItems: "center", padding: "12px 0", gap: 10 }}>
                   <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
-                    <PlayerAvatar name={nextForTable.player1Name} photoUrl={nextForTable.player1Photo} size={56} />
-                    <strong style={{ marginTop: 6 }}>{nextForTable.player1Name}</strong>
+                    <PlayerAvatar name={nextForTable.player1Name} photoUrl={nextForTable.player1Photo} size={60} />
+                    <strong style={{ marginTop: 6, fontSize: 17 }}>{nextForTable.player1Name}</strong>
+                    {renderStatsSubline(nextForTable.player1Id, 0, 0)}
                   </div>
-                  <strong style={{ color: "#f2d16b", fontSize: 20 }}>VS</strong>
+                  <strong style={{ color: "#f2d16b", fontSize: 22 }}>VS</strong>
                   <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
-                    <PlayerAvatar name={nextForTable.player2Name} photoUrl={nextForTable.player2Photo} size={56} />
-                    <strong style={{ marginTop: 6 }}>{nextForTable.player2Name}</strong>
+                    <PlayerAvatar name={nextForTable.player2Name} photoUrl={nextForTable.player2Photo} size={60} />
+                    <strong style={{ marginTop: 6, fontSize: 17 }}>{nextForTable.player2Name}</strong>
+                    {renderStatsSubline(nextForTable.player2Id, 0, 0)}
                   </div>
                 </div>
               ) : (
