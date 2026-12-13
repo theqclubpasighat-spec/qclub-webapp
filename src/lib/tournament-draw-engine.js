@@ -101,6 +101,19 @@ export function cryptoShuffle(items, secretHex, contextSeed) {
   return arr;
 }
 
+function assignRandomTables(fixtures, secretHex, seedContext) {
+  let pairIndex = 0;
+  let currentPair = [];
+  return (fixtures || []).map((f) => {
+    if (f.isBye) return { ...f, tableNumber: null };
+    if (currentPair.length === 0) {
+      currentPair = cryptoShuffle(["T1", "T2"], secretHex, `${seedContext}:tables:${pairIndex++}`);
+    }
+    const tableNumber = currentPair.shift();
+    return { ...f, tableNumber };
+  });
+}
+
 export function executeCryptographicDraw({
   tournamentId,
   secretHex,
@@ -189,13 +202,14 @@ export function executeCryptographicDraw({
     drawPosition += 1;
   }
 
-  // Randomize match order within each group if requested
+  // Randomize match order within each group and assign random balanced tables (T1 / T2)
   const groupFixtures = [];
   for (const g of groupBuckets) {
     const orderedMembers = cryptoShuffle(g.members, secretHex, `${seedContext}:grouporder:${g.name}`);
     const rounds = generateGroupRoundRobinFixtures(g.name, orderedMembers);
     groupFixtures.push(...rounds);
   }
+  const assignedFixtures = assignRandomTables(groupFixtures, secretHex, seedContext);
 
   return {
     drawMode,
@@ -210,7 +224,7 @@ export function executeCryptographicDraw({
       members: g.members,
     })),
     drawOrder,
-    fixtures: groupFixtures,
+    fixtures: assignedFixtures,
   };
 }
 
@@ -301,7 +315,7 @@ function executeKnockoutDraw({
     }
   }
 
-  const fixtures = generateKnockoutFixtures(slots, bracketSize);
+  const fixtures = assignRandomTables(generateKnockoutFixtures(slots, bracketSize), secretHex, seedContext);
 
   return {
     drawMode: "knockout",

@@ -101,6 +101,8 @@ test("2 groups with 10 players balanced allocation and round-robin fixtures", ()
   // 5 players per group => 5 rounds * 3 matches (2 real + 1 bye) = 15 per group = 30 total
   assert.equal(result.fixtures.length, 30);
   assert.equal(result.fixtures.filter((f) => !f.isBye).length, 20);
+  assert.equal(result.fixtures.filter((f) => f.tableNumber === "T1").length, 10);
+  assert.equal(result.fixtures.filter((f) => f.tableNumber === "T2").length, 10);
 });
 
 test("7 groups with 30 players uneven capacities and missing photos", () => {

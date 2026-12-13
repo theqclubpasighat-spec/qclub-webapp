@@ -5,6 +5,49 @@ import {
   createInitialSnookerMatchState,
 } from "../lib/tournament-draw-helpers";
 
+function PlayerAvatar({ name, photoUrl, size = 32 }) {
+  const initials = String(name || "P")
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0] || "")
+    .join("")
+    .toUpperCase();
+  return photoUrl ? (
+    <img
+      src={photoUrl}
+      alt={name}
+      style={{
+        width: size,
+        height: size,
+        borderRadius: "50%",
+        objectFit: "cover",
+        objectPosition: "center 18%",
+        border: "2px solid #d9b44a",
+        flexShrink: 0,
+      }}
+    />
+  ) : (
+    <span
+      style={{
+        width: size,
+        height: size,
+        borderRadius: "50%",
+        background: "#163826",
+        border: "1px solid #d9b44a",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        fontSize: Math.max(10, Math.floor(size * 0.36)),
+        fontWeight: 900,
+        color: "#f2d16b",
+        flexShrink: 0,
+      }}
+    >
+      {initials || "P"}
+    </span>
+  );
+}
+
 const BALL_BUTTONS = [
   { key: "red", label: "Red +1", pts: 1, bg: "#b91c1c", fg: "#fff" },
   { key: "yellow", label: "Yellow +2", pts: 2, bg: "#eab308", fg: "#111" },
@@ -213,7 +256,7 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
             <option value="">-- Load Drawn Match onto Table {key.toUpperCase()} --</option>
             {drawnFixtures.map((f) => (
               <option key={f.id} value={f.id}>
-                {f.groupName} • R{f.roundNumber} M{f.matchNumber}: {playerNameMap[f.player1Id] || f.player1Id} vs {playerNameMap[f.player2Id] || f.player2Id} ({f.status})
+                [{f.tableNumber || "T1"}] {f.groupName} • R{f.roundNumber} M{f.matchNumber}: {playerNameMap[f.player1Id] || f.player1Id} vs {playerNameMap[f.player2Id] || f.player2Id} ({f.status})
               </option>
             ))}
           </select>
@@ -433,20 +476,23 @@ export function TournamentLiveDisplayPage() {
         {/* Dual-Table Live Scoreboard (Table 1 & Table 2) */}
         <section style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18, marginTop: 20 }}>
           {[
-            { key: "t1", label: "TABLE 1 • LIBERWIN 12×6", m: t1 },
-            { key: "t2", label: "TABLE 2 • WIRAKA 777 12×6", m: t2 },
-          ].map(({ key, label, m }) => (
+            { key: "t1", tbl: "T1", label: "TABLE 1 • LIBERWIN 12×6", m: t1 },
+            { key: "t2", tbl: "T2", label: "TABLE 2 • WIRAKA 777 12×6", m: t2 },
+          ].map(({ key, tbl, label, m }) => {
+            const nextForTable = (payload?.upcomingFixtures || []).find((f) => (f.tableNumber || "T1") === tbl);
+            return (
             <div key={key} style={{ padding: 20, borderRadius: 16, border: m?.player1 ? "2px solid #d9b44a" : "1px solid #294735", background: "#0a1d14" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
                 <span style={{ color: "#d9b44a", fontWeight: 900, fontSize: 13 }}>{label}</span>
                 <span style={{ fontSize: 12, color: m?.player1 ? "#7df0ad" : "#9fb3a6", fontWeight: 800 }}>
-                  {m?.player1 ? `FRAME ${m.currentFrame || 1} • BEST OF ${m.bestOfFrames || 3}` : "STANDBY"}
+                  {m?.player1 ? `FRAME ${m.currentFrame || 1} • BEST OF ${m.bestOfFrames || 3}` : nextForTable ? "NEXT UP" : "STANDBY"}
                 </span>
               </div>
               {m?.player1 ? (
                 <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 12 }}>
-                  <div style={{ textAlign: "center" }}>
-                    <div style={{ fontSize: 20, fontWeight: 900 }}>{m.player1.name}</div>
+                  <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
+                    <PlayerAvatar name={m.player1.name} photoUrl={m.player1.photoUrl} size={64} />
+                    <div style={{ fontSize: 20, fontWeight: 900, marginTop: 6 }}>{m.player1.name}</div>
                     <div style={{ fontSize: 52, fontWeight: 950, color: "#f2d16b" }}>{m.player1.score ?? 0}</div>
                     <div style={{ fontSize: 12, color: "#9fb3a6" }}>Frames: {m.player1.frames ?? 0} • HB: {m.player1.highestBreak ?? 0}</div>
                   </div>
@@ -454,17 +500,31 @@ export function TournamentLiveDisplayPage() {
                     <div style={{ fontSize: 11, color: "#7df0ad", fontWeight: 800 }}>BREAK</div>
                     <div style={{ fontSize: 32, fontWeight: 950 }}>{m.currentBreak ?? 0}</div>
                   </div>
-                  <div style={{ textAlign: "center" }}>
-                    <div style={{ fontSize: 20, fontWeight: 900 }}>{m.player2?.name}</div>
+                  <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
+                    <PlayerAvatar name={m.player2?.name} photoUrl={m.player2?.photoUrl} size={64} />
+                    <div style={{ fontSize: 20, fontWeight: 900, marginTop: 6 }}>{m.player2?.name}</div>
                     <div style={{ fontSize: 52, fontWeight: 950, color: "#f2d16b" }}>{m.player2?.score ?? 0}</div>
                     <div style={{ fontSize: 12, color: "#9fb3a6" }}>Frames: {m.player2?.frames ?? 0} • HB: {m.player2?.highestBreak ?? 0}</div>
+                  </div>
+                </div>
+              ) : nextForTable ? (
+                <div style={{ display: "flex", justifyContent: "space-around", alignItems: "center", padding: "12px 0", gap: 10 }}>
+                  <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
+                    <PlayerAvatar name={nextForTable.player1Name} photoUrl={nextForTable.player1Photo} size={56} />
+                    <strong style={{ marginTop: 6 }}>{nextForTable.player1Name}</strong>
+                  </div>
+                  <strong style={{ color: "#f2d16b", fontSize: 20 }}>VS</strong>
+                  <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
+                    <PlayerAvatar name={nextForTable.player2Name} photoUrl={nextForTable.player2Photo} size={56} />
+                    <strong style={{ marginTop: 6 }}>{nextForTable.player2Name}</strong>
                   </div>
                 </div>
               ) : (
                 <div style={{ padding: "24px 0", textAlign: "center", color: "#9fb3a6" }}>Ready for next match</div>
               )}
             </div>
-          ))}
+            );
+          })}
         </section>
 
         <section style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 20, marginTop: 20 }}>
@@ -526,17 +586,29 @@ export function TournamentLiveDisplayPage() {
             </div>
 
             <div style={{ padding: 18, borderRadius: 16, border: "1px solid #294735", background: "#0a1d14" }}>
-              <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Upcoming Fixtures</h2>
+              <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Upcoming Fixtures (Table 1 &amp; Table 2)</h2>
               {(payload?.upcomingFixtures || []).length === 0 ? (
                 <div style={{ color: "#9fb3a6" }}>No upcoming scheduled fixtures.</div>
               ) : (
-                <div style={{ display: "grid", gap: 6, fontSize: 13 }}>
-                  {payload.upcomingFixtures.slice(0, 6).map((f) => (
-                    <div key={f.id} style={{ padding: "6px 8px", borderRadius: 8, background: "#0e261a" }}>
-                      <span style={{ color: "#d9b44a", fontWeight: 800 }}>{f.groupName} R{f.roundNumber}:</span>{" "}
-                      <strong>{f.player1Name} vs {f.player2Name}</strong>
-                    </div>
-                  ))}
+                <div style={{ display: "grid", gap: 8, fontSize: 13 }}>
+                  {payload.upcomingFixtures.slice(0, 14).map((f, idx) => {
+                    const tbl = f.tableNumber || (idx % 2 === 0 ? "T1" : "T2");
+                    return (
+                      <div key={f.id || idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 8, background: "#0e261a" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                          <span style={{ color: "#d9b44a", fontWeight: 800 }}>{f.groupName} R{f.roundNumber}:</span>
+                          <PlayerAvatar name={f.player1Name} photoUrl={f.player1Photo} size={24} />
+                          <strong>{f.player1Name}</strong>
+                          <span style={{ color: "#9fb3a6" }}>vs</span>
+                          <PlayerAvatar name={f.player2Name} photoUrl={f.player2Photo} size={24} />
+                          <strong>{f.player2Name}</strong>
+                        </div>
+                        <span style={{ padding: "3px 8px", borderRadius: 6, fontSize: 11, fontWeight: 900, whiteSpace: "nowrap", background: tbl === "T1" ? "#3b2f0b" : "#0e3321", color: tbl === "T1" ? "#f2d16b" : "#7df0ad", border: "1px solid currentColor" }}>
+                          {tbl === "T1" ? "TABLE 1" : "TABLE 2"}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

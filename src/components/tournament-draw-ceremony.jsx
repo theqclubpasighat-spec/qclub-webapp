@@ -1115,7 +1115,14 @@ export function TournamentDrawCeremony({
                             const p2 = f.player2Id ? playerById.get(f.player2Id) : null;
                             return (
                               <div key={idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 8, background: "#07170f" }}>
-                                <span style={{ color: "#9fb3a6" }}>R{f.roundNumber} M{f.matchNumber}</span>
+                                <span style={{ color: "#9fb3a6", display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                  <span>R{f.roundNumber} M{f.matchNumber}</span>
+                                  {!f.isBye && f.tableNumber ? (
+                                    <span style={{ padding: "2px 6px", borderRadius: 6, fontSize: 11, fontWeight: 900, background: f.tableNumber === "T1" ? "#3b2f0b" : "#0e3321", color: f.tableNumber === "T1" ? "#f2d16b" : "#7df0ad", border: "1px solid currentColor" }}>
+                                      {f.tableNumber}
+                                    </span>
+                                  ) : null}
+                                </span>
                                 {f.isBye ? (
                                   <strong style={{ color: "#9fb3a6" }}>
                                     {(p1 || p2)?.playerName || "Player"} (BYE)

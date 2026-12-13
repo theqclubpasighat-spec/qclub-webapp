@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS public.tournament_draw_fixtures (
   match_number integer NOT NULL CHECK (match_number >= 1),
   player1_id text,
   player2_id text,
+  table_number text,
   is_bye boolean NOT NULL DEFAULT false,
   status text NOT NULL DEFAULT 'scheduled'
     CHECK (status IN ('scheduled', 'live', 'completed', 'void')),

@@ -82,6 +82,7 @@ function createRelationalDrawStore(supabase) {
       matchNumber: f.match_number,
       player1Id: f.player1_id,
       player2Id: f.player2_id,
+      tableNumber: f.table_number || null,
       isBye: f.is_bye,
       status: f.status,
       winnerId: f.winner_id,
@@ -188,6 +189,7 @@ function createRelationalDrawStore(supabase) {
         match_number: f.matchNumber,
         player1_id: f.player1Id || null,
         player2_id: f.player2Id || null,
+        table_number: f.tableNumber || null,
         is_bye: Boolean(f.isBye),
         status: f.status || "scheduled",
         winner_id: f.winnerId || null,
@@ -514,21 +516,40 @@ export async function handleTournamentDrawAndDisplayRoutes({
     });
 
     const nameById = new Map(tournamentPlayers.map((p) => [p.id, p.name]));
+    const photoById = new Map(tournamentPlayers.map((p) => [p.id, p.photoUrl || null]));
+    for (const tKey of ["t1", "t2"]) {
+      const tbl = liveTables[tKey];
+      if (tbl?.player1) {
+        tbl.player1 = { ...tbl.player1, photoUrl: tbl.player1.photoUrl || photoById.get(tbl.player1.id) || null };
+      }
+      if (tbl?.player2) {
+        tbl.player2 = { ...tbl.player2, photoUrl: tbl.player2.photoUrl || photoById.get(tbl.player2.id) || null };
+      }
+    }
+
+    const enrichedLeaderboard = leaderboard.map((r) => ({
+      ...r,
+      photoUrl: photoById.get(r.playerId) || null,
+    }));
+
     const groupStandings = (activeDraw?.groups || []).map((g) => ({
       groupName: g.name,
       standings: calculateGroupStandings({
         members: g.members || [],
         fixtures: (activeDraw?.fixtures || []).filter((f) => f.groupName === g.name),
-      }),
+      }).map((r) => ({ ...r, photoUrl: photoById.get(r.playerId) || null })),
     }));
 
     const upcomingFixtures = (activeDraw?.fixtures || [])
       .filter((f) => !f.isBye && f.status !== "completed" && f.player1Id && f.player2Id)
-      .slice(0, 12)
-      .map((f) => ({
+      .slice(0, 16)
+      .map((f, idx) => ({
         ...f,
+        tableNumber: f.tableNumber || (idx % 2 === 0 ? "T1" : "T2"),
         player1Name: nameById.get(f.player1Id) || f.player1Id,
         player2Name: nameById.get(f.player2Id) || f.player2Id,
+        player1Photo: photoById.get(f.player1Id) || null,
+        player2Photo: photoById.get(f.player2Id) || null,
       }));
 
     const recentResults = (activeDraw?.fixtures || [])
@@ -562,7 +583,7 @@ export async function handleTournamentDrawAndDisplayRoutes({
       liveTables,
       liveMatches,
       breakRecords,
-      leaderboard,
+      leaderboard: enrichedLeaderboard,
       groupStandings,
       upcomingFixtures,
       recentResults,
