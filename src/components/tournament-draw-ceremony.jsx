@@ -5,24 +5,95 @@ import {
   suggestAutoGroups,
 } from "../lib/tournament-draw-helpers";
 
-function playTone(freq, duration = 0.12, type = "sine", gainVal = 0.08) {
+const DEMO_TWIRL_PLAYERS = [
+  { id: "demo_kamin", name: "Kamin", photoUrl: "/demo-players/p2.jpg", clubRegion: "Pasighat", seedRank: 1 },
+  { id: "demo_george", name: "George", photoUrl: "/demo-players/p4.jpg", clubRegion: "Itanagar", seedRank: 2 },
+  { id: "demo_wilson", name: "Wilson", photoUrl: "/demo-players/p1.jpg", clubRegion: "Pasighat", seedRank: null },
+  { id: "demo_jombo", name: "Jombo", photoUrl: "/demo-players/p3.jpg", clubRegion: "Dibrugarh", seedRank: null },
+];
+
+function getAudioContext(ref) {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    if (!AudioCtx) return null;
+    if (!ref.current) ref.current = new AudioCtx();
+    if (ref.current.state === "suspended") ref.current.resume().catch(() => {});
+    return ref.current;
+  } catch {
+    return null;
+  }
+}
+
+function playTone(audioRef, freq, duration = 0.14, type = "sine", gainVal = 0.08, delay = 0) {
+  try {
+    const ctx = getAudioContext(audioRef);
+    if (!ctx) return;
+    const t = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = type;
-    osc.frequency.value = freq;
-    gain.gain.value = gainVal;
+    osc.frequency.setValueAtTime(freq, t);
+    gain.gain.setValueAtTime(gainVal, t);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.start();
-    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
-    osc.stop(ctx.currentTime + duration);
+    osc.start(t);
+    osc.stop(t + duration);
   } catch {
     // Ignore audio errors on restricted TV browsers
   }
+}
+
+function playRevealFanfare(audioRef, step = 0) {
+  const base = 392 + (step % 4) * 30;
+  playTone(audioRef, base, 0.18, "triangle", 0.1, 0);
+  playTone(audioRef, base * 1.25, 0.22, "triangle", 0.1, 0.08);
+  playTone(audioRef, base * 1.5, 0.36, "sawtooth", 0.07, 0.16);
+}
+
+function PlayerPortrait({ name, photoUrl, size = 48, border = "2px solid #d9b44a" }) {
+  const initials = String(name || "P")
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((w) => w[0] || "")
+    .join("")
+    .toUpperCase();
+
+  return photoUrl ? (
+    <img
+      src={photoUrl}
+      alt={name}
+      style={{
+        width: size,
+        height: size,
+        borderRadius: "50%",
+        objectFit: "cover",
+        objectPosition: "center 18%",
+        border,
+        boxShadow: "0 0 18px rgba(217, 180, 74, 0.45)",
+        flexShrink: 0,
+      }}
+    />
+  ) : (
+    <div
+      style={{
+        width: size,
+        height: size,
+        borderRadius: "50%",
+        background: "linear-gradient(135deg, #1b4d33, #0c2418)",
+        border,
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        fontWeight: 900,
+        fontSize: Math.max(12, Math.floor(size * 0.36)),
+        color: "#f7e08a",
+        flexShrink: 0,
+      }}
+    >
+      {initials || "P"}
+    </div>
+  );
 }
 
 export function TournamentDrawCeremony({
@@ -41,6 +112,7 @@ export function TournamentDrawCeremony({
     const nextId = params.tournamentId || queryId;
     if (nextId && nextId !== selectedTournamentId) setSelectedTournamentId(nextId);
   }, [params.tournamentId, queryId]);
+
   const tournament = useMemo(
     () => tournaments.find((t) => t.id === selectedTournamentId) || tournaments[0] || { id: selectedTournamentId, name: "The Q Club Tournament" },
     [tournaments, selectedTournamentId]
@@ -73,6 +145,7 @@ export function TournamentDrawCeremony({
   const [allowUnequal, setAllowUnequal] = useState(true);
 
   const [session, setSession] = useState(null);
+  const [isDemoPreview, setIsDemoPreview] = useState(false);
   const [revealedCount, setRevealedCount] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -83,6 +156,8 @@ export function TournamentDrawCeremony({
 
   const canvasRef = useRef(null);
   const ballsRef = useRef([]);
+  const imageCacheRef = useRef(new Map());
+  const audioRef = useRef(null);
 
   useEffect(() => {
     if (!registeredPlayers.length) return;
@@ -102,6 +177,7 @@ export function TournamentDrawCeremony({
       const payload = await res.json();
       if (payload?.ok && payload.session) {
         setSession(payload.session);
+        setIsDemoPreview(false);
         if (displayOnly) {
           setRevealedCount(payload.session.drawOrder?.length || 0);
         }
@@ -118,7 +194,23 @@ export function TournamentDrawCeremony({
     return () => window.clearInterval(timer);
   }, [selectedTournamentId, displayOnly]);
 
-  // Initialize virtual lottery bucket balls for remaining unrevealed players
+  // Preload player photos into Image objects for crisp circular canvas rendering
+  useEffect(() => {
+    const allSources = [
+      ...registeredPlayers.map((p) => p.photoUrl),
+      ...(session?.drawOrder || []).map((a) => a.photoUrl),
+      ...DEMO_TWIRL_PLAYERS.map((p) => p.photoUrl),
+    ].filter(Boolean);
+
+    for (const url of allSources) {
+      if (imageCacheRef.current.has(url)) continue;
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.src = url;
+      imageCacheRef.current.set(url, img);
+    }
+  }, [registeredPlayers, session]);
+
   const remainingBalls = useMemo(() => {
     const order = session?.drawOrder || [];
     const revealedIds = new Set(order.slice(0, revealedCount).map((a) => a.playerId));
@@ -129,71 +221,115 @@ export function TournamentDrawCeremony({
   useEffect(() => {
     ballsRef.current = remainingBalls.map((p, idx) => ({
       ...p,
-      x: 110 + ((idx * 47) % 240),
-      y: 110 + ((idx * 37) % 190),
-      vx: (idx % 2 === 0 ? 1 : -1) * (2.2 + (idx % 3)),
-      vy: (idx % 3 === 0 ? -1 : 1) * (2.0 + (idx % 4)),
-      r: 24,
+      x: 130 + ((idx * 53) % 160),
+      y: 130 + ((idx * 41) % 150),
+      vx: (idx % 2 === 0 ? 1 : -1) * (2.6 + (idx % 3)),
+      vy: (idx % 3 === 0 ? -1 : 1) * (2.4 + (idx % 4)),
+      angle: (idx * 0.7) % (Math.PI * 2),
+      spin: (idx % 2 === 0 ? 1 : -1) * 0.045,
+      r: remainingBalls.length <= 6 ? 38 : 30,
     }));
   }, [remainingBalls]);
 
-  // Canvas animation loop for the transparent lottery bucket
+  // Dramatic swirling & twirling lottery bucket animation
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     let animId = 0;
+    let frame = 0;
 
     function tick() {
+      frame += 1;
       const w = canvas.width;
       const h = canvas.height;
       ctx.clearRect(0, 0, w, h);
 
-      // Draw transparent glass bucket
       const cx = w / 2;
       const cy = h / 2;
       const radius = Math.min(w, h) * 0.44;
+
+      // Outer broadcast glow
       ctx.save();
+      const grad = ctx.createRadialGradient(cx, cy - 30, radius * 0.2, cx, cy, radius);
+      grad.addColorStop(0, "rgba(25, 68, 46, 0.58)");
+      grad.addColorStop(1, "rgba(7, 22, 14, 0.85)");
       ctx.beginPath();
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(16, 42, 29, 0.45)";
+      ctx.fillStyle = grad;
       ctx.fill();
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = "#d9b44a";
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = isPlaying && !isPaused ? "#f2d16b" : "#c79e36";
       ctx.stroke();
 
-      const speedMult = isPlaying && !isPaused ? 1.8 : 0.45;
+      // Rotating inner orbital ring for dramatic twirl feel
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(frame * (isPlaying && !isPaused ? 0.035 : 0.008));
+      ctx.beginPath();
+      ctx.setLineDash([14, 10]);
+      ctx.arc(0, 0, radius - 10, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(242, 209, 107, 0.35)";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+
+      const speedMult = isPlaying && !isPaused ? 2.15 : 0.5;
       for (const b of ballsRef.current) {
         b.x += b.vx * speedMult;
         b.y += b.vy * speedMult;
+        b.angle += b.spin * speedMult;
 
         const dx = b.x - cx;
         const dy = b.y - cy;
         const dist = Math.hypot(dx, dy);
-        if (dist + b.r > radius - 4) {
+        if (dist + b.r > radius - 6) {
           const nx = dx / (dist || 1);
           const ny = dy / (dist || 1);
           const dot = b.vx * nx + b.vy * ny;
           b.vx -= 2 * dot * nx;
           b.vy -= 2 * dot * ny;
-          b.x = cx + nx * (radius - b.r - 5);
-          b.y = cy + ny * (radius - b.r - 5);
+          b.x = cx + nx * (radius - b.r - 7);
+          b.y = cy + ny * (radius - b.r - 7);
         }
 
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        ctx.rotate(Math.sin(b.angle) * 0.22);
+
+        // Clip circular ball & draw player portrait if loaded
         ctx.beginPath();
-        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-        ctx.fillStyle = "#163826";
-        ctx.fill();
-        ctx.lineWidth = 2;
+        ctx.arc(0, 0, b.r, 0, Math.PI * 2);
+        ctx.closePath();
+        ctx.save();
+        ctx.clip();
+
+        const img = b.photoUrl ? imageCacheRef.current.get(b.photoUrl) : null;
+        if (img && img.complete && img.naturalWidth > 0) {
+          const scale = Math.max((b.r * 2) / img.naturalWidth, (b.r * 2) / img.naturalHeight);
+          const dw = img.naturalWidth * scale;
+          const dh = img.naturalHeight * scale;
+          // Align near upper third so player faces are centered inside the ball
+          ctx.drawImage(img, -dw / 2, -dh * 0.28, dw, dh);
+        } else {
+          ctx.fillStyle = "#163826";
+          ctx.fillRect(-b.r, -b.r, b.r * 2, b.r * 2);
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "bold 12px Inter, sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(String(b.playerName || "P").slice(0, 7).toUpperCase(), 0, 0);
+        }
+        ctx.restore();
+
+        // Gold rim & glossy highlight
+        ctx.beginPath();
+        ctx.arc(0, 0, b.r, 0, Math.PI * 2);
+        ctx.lineWidth = 3;
         ctx.strokeStyle = "#f2d16b";
         ctx.stroke();
 
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "bold 12px Inter, sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        const label = String(b.playerName || "P").slice(0, 6).toUpperCase();
-        ctx.fillText(label, b.x, b.y);
+        ctx.restore();
       }
       ctx.restore();
       animId = window.requestAnimationFrame(tick);
@@ -203,18 +339,38 @@ export function TournamentDrawCeremony({
     return () => window.cancelAnimationFrame(animId);
   }, [isPlaying, isPaused]);
 
-  // Auto-advance reveal timer when ceremony is playing
+  // Dramatic tension background music loop while balls twirl
+  useEffect(() => {
+    if (!isPlaying || isPaused || !soundEnabled) return;
+    let beat = 0;
+    const bassNotes = [110, 110, 130.81, 146.83];
+    const musicTimer = window.setInterval(() => {
+      const freq = bassNotes[beat % bassNotes.length];
+      playTone(audioRef, freq, 0.18, "triangle", 0.06, 0);
+      if (beat % 2 === 1) {
+        playTone(audioRef, freq * 3, 0.06, "sine", 0.03, 0.05);
+      }
+      beat += 1;
+    }, 320);
+    return () => window.clearInterval(musicTimer);
+  }, [isPlaying, isPaused, soundEnabled]);
+
+  // Auto-advance dramatic reveal timer
   useEffect(() => {
     if (!isPlaying || isPaused || !session?.drawOrder) return;
     if (revealedCount >= session.drawOrder.length) {
       setIsPlaying(false);
-      if (soundEnabled) playTone(880, 0.35, "triangle", 0.12);
+      if (soundEnabled) {
+        playTone(audioRef, 523.25, 0.22, "triangle", 0.11, 0);
+        playTone(audioRef, 659.25, 0.25, "triangle", 0.11, 0.1);
+        playTone(audioRef, 783.99, 0.45, "triangle", 0.12, 0.2);
+      }
       return;
     }
     const timer = window.setTimeout(() => {
       setRevealedCount((c) => c + 1);
-      if (soundEnabled) playTone(523.25 + (revealedCount % 5) * 60, 0.14, "sine", 0.08);
-    }, 1400);
+      if (soundEnabled) playRevealFanfare(audioRef, revealedCount);
+    }, 1800);
     return () => window.clearTimeout(timer);
   }, [isPlaying, isPaused, revealedCount, session, soundEnabled]);
 
@@ -229,8 +385,39 @@ export function TournamentDrawCeremony({
     };
   }
 
+  function handleTestDramaticTwirl() {
+    setErrorMsg("");
+    setIsDemoPreview(true);
+    const demoOrder = [
+      { playerId: "demo_kamin", playerName: "Kamin", photoUrl: "/demo-players/p2.jpg", groupName: "Group A", drawPosition: 1, slotIndex: 1, seedRank: 1 },
+      { playerId: "demo_george", playerName: "George", photoUrl: "/demo-players/p4.jpg", groupName: "Group A", drawPosition: 2, slotIndex: 2, seedRank: 2 },
+      { playerId: "demo_wilson", playerName: "Wilson", photoUrl: "/demo-players/p1.jpg", groupName: "Group B", drawPosition: 3, slotIndex: 1, seedRank: null },
+      { playerId: "demo_jombo", playerName: "Jombo", photoUrl: "/demo-players/p3.jpg", groupName: "Group B", drawPosition: 4, slotIndex: 2, seedRank: null },
+    ];
+    setSession({
+      id: "demo_twirl_preview",
+      version: 1,
+      status: "demo_preview",
+      drawMode: "random",
+      groups: [
+        { name: "Group A", capacity: 2, sortOrder: 1 },
+        { name: "Group B", capacity: 2, sortOrder: 2 },
+      ],
+      drawOrder: demoOrder,
+      fixtures: [
+        { groupName: "Group A", roundNumber: 1, matchNumber: 1, player1Id: "demo_kamin", player2Id: "demo_george", isBye: false },
+        { groupName: "Group B", roundNumber: 1, matchNumber: 1, player1Id: "demo_wilson", player2Id: "demo_jombo", isBye: false },
+      ],
+    });
+    setRevealedCount(0);
+    setIsPaused(false);
+    setIsPlaying(true);
+    setStatusMsg("DEMO PREVIEW: Dramatic photo-ball twirl & music started!");
+  }
+
   async function handleExecuteDraw() {
     setErrorMsg("");
+    setIsDemoPreview(false);
     setStatusMsg("Generating cryptographically verified draw on server...");
     try {
       const res = await fetch(`/api/snooker/v1/tournaments/draw/${encodeURIComponent(selectedTournamentId)}/execute`, {
@@ -260,6 +447,7 @@ export function TournamentDrawCeremony({
   }
 
   async function handleLockDraw() {
+    if (isDemoPreview) return;
     setErrorMsg("");
     try {
       const res = await fetch(`/api/snooker/v1/tournaments/draw/${encodeURIComponent(selectedTournamentId)}/lock`, {
@@ -276,6 +464,7 @@ export function TournamentDrawCeremony({
   }
 
   async function handleRedraw() {
+    if (isDemoPreview) return;
     setErrorMsg("");
     if (!redrawReason.trim()) {
       setErrorMsg("A written reason is required for an authorized redraw.");
@@ -324,17 +513,34 @@ export function TournamentDrawCeremony({
   const latestRevealed = session?.drawOrder?.[revealedCount - 1] || null;
   const revealedAllocations = (session?.drawOrder || []).slice(0, revealedCount);
 
+  // Latest head-to-head VS clash in the same group (when at least 2 players are revealed in a group)
+  const latestClash = useMemo(() => {
+    if (revealedAllocations.length < 2) return null;
+    const last = revealedAllocations[revealedAllocations.length - 1];
+    const groupMembers = revealedAllocations.filter((a) => a.groupName === last.groupName);
+    if (groupMembers.length >= 2 && groupMembers.length % 2 === 0) {
+      return {
+        groupName: last.groupName,
+        p1: groupMembers[groupMembers.length - 2],
+        p2: groupMembers[groupMembers.length - 1],
+      };
+    }
+    return null;
+  }, [revealedAllocations]);
+
   return (
-    <main style={{ minHeight: "100vh", background: "#06120c", color: "#f7fbf8", padding: "24px", fontFamily: "Inter, system-ui, sans-serif" }}>
+    <main style={{ minHeight: "100vh", background: "radial-gradient(circle at top, #0d2a1b 0%, #050f0a 70%)", color: "#f7fbf8", padding: "24px", fontFamily: "Inter, system-ui, sans-serif" }}>
       <div style={{ maxWidth: 1320, margin: "0 auto" }}>
         <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 16, borderBottom: "1px solid #294735", paddingBottom: 16 }}>
           <div>
-            <div style={{ color: "#d9b44a", fontWeight: 800, letterSpacing: 1.5, fontSize: 13 }}>THE Q CLUB PASIGHAT • OFFICIAL DRAW OF LOTS</div>
+            <div style={{ color: "#d9b44a", fontWeight: 800, letterSpacing: 1.5, fontSize: 13 }}>
+              THE Q CLUB PASIGHAT • OFFICIAL DRAW OF LOTS {isDemoPreview ? "• DEMO TWIRL PREVIEW" : ""}
+            </div>
             <h1 style={{ margin: "4px 0 0", fontSize: "clamp(24px, 3vw, 38px)" }}>{tournament?.name || "Tournament Draw"}</h1>
           </div>
           <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
             <button className="btn" onClick={() => setSoundEnabled((v) => !v)}>
-              {soundEnabled ? "🔊 Sound On" : "🔇 Muted"}
+              {soundEnabled ? "🔊 Music & SFX On" : "🔇 Muted"}
             </button>
             <button className="btn" onClick={() => window.print()}>🖨️ Print Draw Sheet</button>
             {session?.drawOrder?.length ? <button className="btn" onClick={downloadDrawCsv}>⬇️ Export CSV</button> : null}
@@ -390,22 +596,23 @@ export function TournamentDrawCeremony({
             ) : null}
 
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 16 }}>
-              <button className="btn" onClick={handleExecuteDraw}>🎲 Start Cryptographic Draw</button>
+              <button className="btn primary" onClick={handleExecuteDraw}>🎲 Start Cryptographic Draw</button>
+              <button className="btn" onClick={handleTestDramaticTwirl}>🎬 Test Dramatic Twirl (With Photos)</button>
               <button className="btn" onClick={() => setIsPaused((p) => !p)} disabled={!isPlaying}>
                 {isPaused ? "▶️ Resume Animation" : "⏸️ Pause Animation"}
               </button>
-              <button className="btn" onClick={() => setRevealedCount((c) => Math.min((session?.drawOrder?.length || 0), c + 1))} disabled={!session?.drawOrder}>
+              <button className="btn" onClick={() => { setRevealedCount((c) => Math.min((session?.drawOrder?.length || 0), c + 1)); if (soundEnabled) playRevealFanfare(audioRef, revealedCount); }} disabled={!session?.drawOrder}>
                 ⏭️ Draw Next Player
               </button>
               <button className="btn" onClick={() => { setRevealedCount(0); setIsPaused(false); setIsPlaying(true); }} disabled={!session?.drawOrder}>
                 🔁 Replay Presentation
               </button>
-              <button className="btn" onClick={handleLockDraw} disabled={!session || session.status === "locked"}>
+              <button className="btn" onClick={handleLockDraw} disabled={!session || isDemoPreview || session.status === "locked"}>
                 🔒 Lock Draw & Reveal Proof
               </button>
             </div>
 
-            {session ? (
+            {session && !isDemoPreview ? (
               <div style={{ display: "flex", gap: 10, marginTop: 12, alignItems: "center", flexWrap: "wrap" }}>
                 <input
                   placeholder="Required reason for authorized redraw..."
@@ -422,23 +629,49 @@ export function TournamentDrawCeremony({
           </section>
         ) : null}
 
-        <section style={{ display: "grid", gridTemplateColumns: "minmax(320px, 440px) 1fr", gap: 24, marginTop: 24, alignItems: "start" }}>
-          <div style={{ borderRadius: 18, border: "1px solid #294735", background: "#0a1d14", padding: 18, textAlign: "center" }}>
-            <div style={{ fontWeight: 800, color: "#d9b44a", marginBottom: 8 }}>
+        <section style={{ display: "grid", gridTemplateColumns: "minmax(340px, 460px) 1fr", gap: 24, marginTop: 24, alignItems: "start" }}>
+          <div style={{ borderRadius: 18, border: "2px solid #d9b44a", background: "#081911", padding: 20, textAlign: "center", boxShadow: "0 0 36px rgba(217, 180, 74, 0.14)" }}>
+            <div style={{ fontWeight: 900, color: "#d9b44a", letterSpacing: 1, marginBottom: 10 }}>
               VIRTUAL DRAW BUCKET • {remainingBalls.length} REMAINING
             </div>
-            <canvas ref={canvasRef} width={380} height={380} style={{ width: "100%", maxWidth: 380, height: "auto" }} />
+            <canvas ref={canvasRef} width={400} height={400} style={{ width: "100%", maxWidth: 400, height: "auto" }} />
+
             {latestRevealed ? (
-              <div style={{ marginTop: 14, padding: 14, borderRadius: 14, background: "#143524", border: "2px solid #d9b44a" }}>
-                <div style={{ fontSize: 12, color: "#d9b44a", fontWeight: 800 }}>DRAW #{latestRevealed.drawPosition} REVEALED</div>
-                <div style={{ fontSize: 26, fontWeight: 950, marginTop: 4 }}>{latestRevealed.playerName}</div>
+              <div style={{ marginTop: 16, padding: 18, borderRadius: 16, background: "linear-gradient(135deg, #163d28, #0b2115)", border: "2px solid #f2d16b", boxShadow: "0 0 28px rgba(242, 209, 107, 0.25)" }}>
+                <div style={{ fontSize: 12, color: "#f2d16b", fontWeight: 900, letterSpacing: 1.4 }}>
+                  SPOTLIGHT REVEAL • DRAW #{latestRevealed.drawPosition}
+                </div>
+                <div style={{ display: "flex", justifyContent: "center", marginTop: 12 }}>
+                  <PlayerPortrait name={latestRevealed.playerName} photoUrl={latestRevealed.photoUrl} size={136} border="4px solid #f2d16b" />
+                </div>
+                <div style={{ fontSize: 30, fontWeight: 950, marginTop: 10 }}>{latestRevealed.playerName}</div>
                 <div style={{ fontSize: 16, color: "#7df0ad", fontWeight: 800, marginTop: 4 }}>
-                  Assigned to {latestRevealed.groupName} (Slot {latestRevealed.slotIndex})
+                  {latestRevealed.groupName} • Slot {latestRevealed.slotIndex}
                 </div>
               </div>
             ) : (
-              <div style={{ marginTop: 14, color: "#9fb3a6" }}>Waiting for draw reveal…</div>
+              <div style={{ marginTop: 14, color: "#9fb3a6" }}>Waiting for dramatic draw reveal…</div>
             )}
+
+            {latestClash ? (
+              <div style={{ marginTop: 14, padding: 14, borderRadius: 14, background: "#122b1d", border: "1px solid #d9b44a" }}>
+                <div style={{ fontSize: 11, color: "#d9b44a", fontWeight: 900, letterSpacing: 1.2 }}>
+                  HEAD-TO-HEAD CLASH • {latestClash.groupName}
+                </div>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-around", gap: 10, marginTop: 10 }}>
+                  <div style={{ textAlign: "center" }}>
+                    <PlayerPortrait name={latestClash.p1.playerName} photoUrl={latestClash.p1.photoUrl} size={74} />
+                    <div style={{ fontWeight: 800, marginTop: 6 }}>{latestClash.p1.playerName}</div>
+                  </div>
+                  <div style={{ fontSize: 26, fontWeight: 950, color: "#f2d16b" }}>VS</div>
+                  <div style={{ textAlign: "center" }}>
+                    <PlayerPortrait name={latestClash.p2.playerName} photoUrl={latestClash.p2.photoUrl} size={74} />
+                    <div style={{ fontWeight: 800, marginTop: 6 }}>{latestClash.p2.playerName}</div>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
             {session?.commitmentHash ? (
               <div style={{ marginTop: 12, fontSize: 11, color: "#9fb3a6", wordBreak: "break-all" }}>
                 Commitment SHA-256: <code>{session.commitmentHash}</code>
@@ -456,13 +689,17 @@ export function TournamentDrawCeremony({
                       <strong style={{ fontSize: 18, color: "#d9b44a" }}>{g.name}</strong>
                       <span style={{ fontSize: 12, color: "#9fb3a6" }}>{members.length} / {g.capacity}</span>
                     </div>
-                    <ol style={{ margin: "10px 0 0", paddingLeft: 20, lineHeight: 1.8 }}>
-                      {members.map((m) => (
-                        <li key={m.playerId} style={{ fontWeight: 700 }}>
-                          {m.playerName} {m.seedRank ? <span style={{ color: "#d9b44a" }}>(Seed #{m.seedRank})</span> : null}
-                        </li>
+                    <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+                      {members.map((m, idx) => (
+                        <div key={m.playerId} style={{ display: "flex", alignItems: "center", gap: 10, padding: "6px 8px", borderRadius: 8, background: "#0e261a" }}>
+                          <span style={{ color: "#9fb3a6", fontWeight: 800, width: 18 }}>{idx + 1}.</span>
+                          <PlayerPortrait name={m.playerName} photoUrl={m.photoUrl} size={34} border="1px solid #d9b44a" />
+                          <strong style={{ fontSize: 15 }}>
+                            {m.playerName} {m.seedRank ? <span style={{ color: "#d9b44a" }}>(#{m.seedRank})</span> : null}
+                          </strong>
+                        </div>
                       ))}
-                    </ol>
+                    </div>
                   </div>
                 );
               })}
@@ -475,22 +712,32 @@ export function TournamentDrawCeremony({
                 </h2>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 14 }}>
                   {(session.groups || []).map((g) => {
-                    const nameById = new Map((session.drawOrder || []).map((a) => [a.playerId, a.playerName]));
+                    const playerById = new Map((session.drawOrder || []).map((a) => [a.playerId, a]));
                     const gFixtures = (session.fixtures || []).filter((f) => f.groupName === g.name);
                     if (gFixtures.length === 0) return null;
                     return (
                       <div key={g.name} style={{ borderRadius: 10, border: "1px solid #355943", background: "#0e261a", padding: 12 }}>
                         <div style={{ fontWeight: 800, color: "#7df0ad", marginBottom: 8 }}>{g.name} Matches</div>
-                        <div style={{ display: "grid", gap: 6, fontSize: 13 }}>
+                        <div style={{ display: "grid", gap: 8, fontSize: 13 }}>
                           {gFixtures.map((f, idx) => {
-                            const p1 = f.player1Id ? nameById.get(f.player1Id) || f.player1Id : "BYE";
-                            const p2 = f.player2Id ? nameById.get(f.player2Id) || f.player2Id : "BYE";
+                            const p1 = f.player1Id ? playerById.get(f.player1Id) : null;
+                            const p2 = f.player2Id ? playerById.get(f.player2Id) : null;
                             return (
-                              <div key={idx} style={{ display: "flex", justifyContent: "space-between", padding: "6px 8px", borderRadius: 6, background: "#07170f" }}>
+                              <div key={idx} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 10px", borderRadius: 8, background: "#07170f" }}>
                                 <span style={{ color: "#9fb3a6" }}>R{f.roundNumber} M{f.matchNumber}</span>
-                                <strong style={{ color: f.isBye ? "#9fb3a6" : "#fff" }}>
-                                  {f.isBye ? `${p1 === "BYE" ? p2 : p1} (BYE)` : `${p1} vs ${p2}`}
-                                </strong>
+                                {f.isBye ? (
+                                  <strong style={{ color: "#9fb3a6" }}>
+                                    {(p1 || p2)?.playerName || "Player"} (BYE)
+                                  </strong>
+                                ) : (
+                                  <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                                    <PlayerPortrait name={p1?.playerName || f.player1Id} photoUrl={p1?.photoUrl} size={28} border="1px solid #d9b44a" />
+                                    <strong>{p1?.playerName || f.player1Id}</strong>
+                                    <span style={{ color: "#f2d16b", fontWeight: 900 }}>VS</span>
+                                    <strong>{p2?.playerName || f.player2Id}</strong>
+                                    <PlayerPortrait name={p2?.playerName || f.player2Id} photoUrl={p2?.photoUrl} size={28} border="1px solid #d9b44a" />
+                                  </div>
+                                )}
                               </div>
                             );
                           })}
