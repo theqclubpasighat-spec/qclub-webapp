@@ -2308,6 +2308,8 @@ const scorerOnlyPaths = [
     "/tournament-draw-display",
     "/snooker/t1/display",
     "/snooker/t2/display",
+    "/tournament/display",
+    "/tournament/overlay",
 ];
 
 const normalizedOperationalPath = (location.pathname || "/").toLowerCase().replace(/\/+$/, "") || "/";

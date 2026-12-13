@@ -888,6 +888,17 @@ export function TournamentLivestreamOverlay({ data } = {}) {
   const [payload, setPayload] = useState(null);
 
   useEffect(() => {
+    const prevBodyBg = document.body.style.background;
+    const prevHtmlBg = document.documentElement.style.background;
+    document.body.style.background = "transparent";
+    document.documentElement.style.background = "transparent";
+    return () => {
+      document.body.style.background = prevBodyBg;
+      document.documentElement.style.background = prevHtmlBg;
+    };
+  }, []);
+
+  useEffect(() => {
     let stopped = false;
     async function load() {
       try {
