@@ -150,11 +150,13 @@ export function TournamentDrawCeremony({
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [isTheaterMode, setIsTheaterMode] = useState(displayOnly);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [redrawReason, setRedrawReason] = useState("");
 
   const canvasRef = useRef(null);
+  const theaterRef = useRef(null);
   const ballsRef = useRef([]);
   const imageCacheRef = useRef(new Map());
   const audioRef = useRef(null);
@@ -337,7 +339,7 @@ export function TournamentDrawCeremony({
 
     animId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(animId);
-  }, [isPlaying, isPaused]);
+  }, [isPlaying, isPaused, isTheaterMode, revealedCount]);
 
   // Dramatic tension background music loop while balls twirl
   useEffect(() => {
@@ -385,9 +387,39 @@ export function TournamentDrawCeremony({
     };
   }
 
+  function openTheaterFullscreen() {
+    setIsTheaterMode(true);
+    try {
+      const el = document.documentElement;
+      if (el?.requestFullscreen && !document.fullscreenElement) {
+        el.requestFullscreen().catch(() => {});
+      }
+    } catch {}
+  }
+
+  function closeTheaterFullscreen() {
+    setIsTheaterMode(false);
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    } catch {}
+  }
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === "Escape" && isTheaterMode && !displayOnly) {
+        setIsTheaterMode(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isTheaterMode, displayOnly]);
+
   function handleTestDramaticTwirl() {
     setErrorMsg("");
     setIsDemoPreview(true);
+    openTheaterFullscreen();
     const demoOrder = [
       { playerId: "demo_kamin", playerName: "Kamin", photoUrl: "/demo-players/p2.jpg", groupName: "Group A", drawPosition: 1, slotIndex: 1, seedRank: 1 },
       { playerId: "demo_george", playerName: "George", photoUrl: "/demo-players/p4.jpg", groupName: "Group A", drawPosition: 2, slotIndex: 2, seedRank: 2 },
@@ -439,6 +471,7 @@ export function TournamentDrawCeremony({
       setRevealedCount(0);
       setIsPaused(false);
       setIsPlaying(true);
+      openTheaterFullscreen();
       setStatusMsg("Draw committed and saved. Ceremony reveal started!");
     } catch (err) {
       setErrorMsg(String(err.message || err));
@@ -530,6 +563,137 @@ export function TournamentDrawCeremony({
 
   return (
     <main style={{ minHeight: "100vh", background: "radial-gradient(circle at top, #0d2a1b 0%, #050f0a 70%)", color: "#f7fbf8", padding: "24px", fontFamily: "Inter, system-ui, sans-serif" }}>
+      {isTheaterMode ? (
+        <div
+          ref={theaterRef}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 9999,
+            background: "radial-gradient(ellipse at center, #0e3822 0%, #041009 68%, #020805 100%)",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "space-between",
+            padding: "20px 32px",
+            overflow: "hidden",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "2px solid rgba(217, 180, 74, 0.55)", paddingBottom: 12 }}>
+            <div>
+              <div style={{ color: "#f2d16b", fontWeight: 900, letterSpacing: 2, fontSize: 13 }}>
+                THE Q CLUB PASIGHAT • LIVE TOURNAMENT DRAW {isDemoPreview ? "• DEMO" : ""}
+              </div>
+              <div style={{ fontSize: "clamp(22px, 2.8vw, 36px)", fontWeight: 950 }}>{tournament?.name || "Tournament Draw"}</div>
+            </div>
+            <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+              <span style={{ padding: "6px 14px", borderRadius: 999, background: "#123522", border: "1px solid #d9b44a", fontWeight: 800, color: "#7df0ad" }}>
+                {remainingBalls.length} IN BUCKET
+              </span>
+              {!displayOnly ? (
+                <button className="btn" onClick={closeTheaterFullscreen}>✕ Exit Full Screen</button>
+              ) : null}
+            </div>
+          </div>
+
+          <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 28, minHeight: 0, padding: "12px 0" }}>
+            {latestClash ? (
+              <div style={{ width: "100%", maxWidth: 1360, display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 24 }}>
+                <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+                  <div style={{ width: "min(28vw, 380px)", height: "min(56vh, 500px)", borderRadius: 20, overflow: "hidden", border: "3px solid #f2d16b", boxShadow: "0 0 42px rgba(242, 209, 107, 0.35)", background: "#081911" }}>
+                    {latestClash.p1.photoUrl ? (
+                      <img src={latestClash.p1.photoUrl} alt={latestClash.p1.playerName} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center 15%" }} />
+                    ) : (
+                      <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 72, fontWeight: 950, color: "#f2d16b" }}>
+                        {latestClash.p1.playerName}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ marginTop: 12, fontSize: "clamp(26px, 3.2vw, 46px)", fontWeight: 950, textShadow: "0 2px 14px #000" }}>
+                    {latestClash.p1.playerName}
+                  </div>
+                  <div style={{ color: "#7df0ad", fontWeight: 800, fontSize: 16 }}>
+                    {latestClash.groupName} • Slot {latestClash.p1.slotIndex}
+                  </div>
+                </div>
+
+                <div style={{ textAlign: "center" }}>
+                  <div style={{ fontSize: 13, letterSpacing: 2, fontWeight: 900, color: "#d9b44a", marginBottom: 6 }}>
+                    {latestClash.groupName.toUpperCase()} CLASH
+                  </div>
+                  <div style={{ fontSize: "clamp(54px, 7vw, 96px)", fontWeight: 950, lineHeight: 1, background: "linear-gradient(135deg, #f2d16b, #ff8c00)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", filter: "drop-shadow(0 0 22px rgba(242,209,107,0.45))" }}>
+                    VS
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+                  <div style={{ width: "min(28vw, 380px)", height: "min(56vh, 500px)", borderRadius: 20, overflow: "hidden", border: "3px solid #f2d16b", boxShadow: "0 0 42px rgba(242, 209, 107, 0.35)", background: "#081911" }}>
+                    {latestClash.p2.photoUrl ? (
+                      <img src={latestClash.p2.photoUrl} alt={latestClash.p2.playerName} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center 15%" }} />
+                    ) : (
+                      <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 72, fontWeight: 950, color: "#f2d16b" }}>
+                        {latestClash.p2.playerName}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ marginTop: 12, fontSize: "clamp(26px, 3.2vw, 46px)", fontWeight: 950, textShadow: "0 2px 14px #000" }}>
+                    {latestClash.p2.playerName}
+                  </div>
+                  <div style={{ color: "#7df0ad", fontWeight: 800, fontSize: 16 }}>
+                    {latestClash.groupName} • Slot {latestClash.p2.slotIndex}
+                  </div>
+                </div>
+              </div>
+            ) : latestRevealed ? (
+              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
+                <div style={{ fontSize: 14, color: "#f2d16b", fontWeight: 900, letterSpacing: 2, marginBottom: 10 }}>
+                  SPOTLIGHT REVEAL • DRAW #{latestRevealed.drawPosition}
+                </div>
+                <div style={{ width: "min(34vw, 420px)", height: "min(56vh, 500px)", borderRadius: 22, overflow: "hidden", border: "4px solid #f2d16b", boxShadow: "0 0 50px rgba(242, 209, 107, 0.4)", background: "#081911" }}>
+                  {latestRevealed.photoUrl ? (
+                    <img src={latestRevealed.photoUrl} alt={latestRevealed.playerName} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center 15%" }} />
+                  ) : (
+                    <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 64, fontWeight: 950, color: "#f2d16b" }}>
+                      {latestRevealed.playerName}
+                    </div>
+                  )}
+                </div>
+                <div style={{ marginTop: 14, fontSize: "clamp(30px, 4vw, 54px)", fontWeight: 950 }}>{latestRevealed.playerName}</div>
+                <div style={{ color: "#7df0ad", fontWeight: 800, fontSize: 20 }}>
+                  {latestRevealed.groupName} • Slot {latestRevealed.slotIndex}
+                </div>
+              </div>
+            ) : (
+              <div style={{ textAlign: "center" }}>
+                <div style={{ fontSize: 20, color: "#f2d16b", fontWeight: 900, letterSpacing: 1.5, marginBottom: 12 }}>
+                  SWIRLING DRAW BUCKET — STAND BY FOR REVEAL
+                </div>
+                <canvas ref={canvasRef} width={440} height={440} style={{ width: "min(58vh, 440px)", height: "min(58vh, 440px)" }} />
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, borderTop: "1px solid rgba(217, 180, 74, 0.35)", paddingTop: 12 }}>
+            <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+              {(session?.groups || manualGroups).map((g) => {
+                const count = revealedAllocations.filter((a) => a.groupName === g.name).length;
+                return (
+                  <span key={g.name} style={{ padding: "6px 12px", borderRadius: 10, background: "#0b2417", border: "1px solid #355943", fontWeight: 800 }}>
+                    <span style={{ color: "#f2d16b" }}>{g.name}:</span> {count}/{g.capacity}
+                  </span>
+                );
+              })}
+            </div>
+            {!displayOnly ? (
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <button className="btn" onClick={() => setSoundEnabled((v) => !v)}>{soundEnabled ? "🔊 Music On" : "🔇 Muted"}</button>
+                <button className="btn" onClick={() => setIsPaused((p) => !p)} disabled={!isPlaying}>{isPaused ? "▶️ Resume" : "⏸️ Pause"}</button>
+                <button className="btn" onClick={() => { setRevealedCount((c) => Math.min((session?.drawOrder?.length || 0), c + 1)); if (soundEnabled) playRevealFanfare(audioRef, revealedCount); }} disabled={!session?.drawOrder}>⏭️ Next</button>
+                <button className="btn" onClick={() => { setRevealedCount(0); setIsPaused(false); setIsPlaying(true); }} disabled={!session?.drawOrder}>🔁 Replay</button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       <div style={{ maxWidth: 1320, margin: "0 auto" }}>
         <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 16, borderBottom: "1px solid #294735", paddingBottom: 16 }}>
           <div>
@@ -539,6 +703,9 @@ export function TournamentDrawCeremony({
             <h1 style={{ margin: "4px 0 0", fontSize: "clamp(24px, 3vw, 38px)" }}>{tournament?.name || "Tournament Draw"}</h1>
           </div>
           <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            <button className="btn primary" onClick={openTheaterFullscreen}>
+              📺 Full-Screen Broadcast
+            </button>
             <button className="btn" onClick={() => setSoundEnabled((v) => !v)}>
               {soundEnabled ? "🔊 Music & SFX On" : "🔇 Muted"}
             </button>
@@ -634,7 +801,7 @@ export function TournamentDrawCeremony({
             <div style={{ fontWeight: 900, color: "#d9b44a", letterSpacing: 1, marginBottom: 10 }}>
               VIRTUAL DRAW BUCKET • {remainingBalls.length} REMAINING
             </div>
-            <canvas ref={canvasRef} width={400} height={400} style={{ width: "100%", maxWidth: 400, height: "auto" }} />
+            {!isTheaterMode ? <canvas ref={canvasRef} width={400} height={400} style={{ width: "100%", maxWidth: 400, height: "auto" }} /> : null}
 
             {latestRevealed ? (
               <div style={{ marginTop: 16, padding: 18, borderRadius: 16, background: "linear-gradient(135deg, #163d28, #0b2115)", border: "2px solid #f2d16b", boxShadow: "0 0 28px rgba(242, 209, 107, 0.25)" }}>
