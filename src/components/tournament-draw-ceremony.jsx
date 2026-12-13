@@ -81,6 +81,23 @@ function playRevealFanfare(audioRef, step = 0) {
   });
 }
 
+function speakBroadcastAnnouncement(text, enabled = true) {
+  try {
+    if (!enabled || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(String(text || ""));
+    utter.rate = 0.94;
+    utter.pitch = 0.92;
+    utter.volume = 1;
+    const voices = window.speechSynthesis.getVoices?.() || [];
+    const preferred = voices.find((v) => /en-(GB|IN|US)/i.test(v.lang)) || voices[0];
+    if (preferred) utter.voice = preferred;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // Ignore speechSynthesis errors on restricted browsers
+  }
+}
+
 function PlayerPortrait({ name, photoUrl, size = 48, border = "2px solid #d9b44a" }) {
   const initials = String(name || "P")
     .split(/\s+/)
@@ -179,8 +196,10 @@ export function TournamentDrawCeremony({
   const [revealedCount, setRevealedCount] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
-  const [ceremonyPhase, setCeremonyPhase] = useState("reveal"); // "swirl" (4s) | "reveal" (6s) => 10s per draw
+  const [ceremonyPhase, setCeremonyPhase] = useState("reveal"); // "intro" (5s) | "swirl" (4s) | "reveal" (6s)
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [customMusicUrl, setCustomMusicUrl] = useState("");
+  const [customMusicName, setCustomMusicName] = useState("");
   const [isTheaterMode, setIsTheaterMode] = useState(displayOnly);
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -191,6 +210,7 @@ export function TournamentDrawCeremony({
   const ballsRef = useRef([]);
   const imageCacheRef = useRef(new Map());
   const audioRef = useRef(null);
+  const bgAudioRef = useRef(null);
 
   useEffect(() => {
     if (!registeredPlayers.length) return;
@@ -372,8 +392,18 @@ export function TournamentDrawCeremony({
     return () => window.cancelAnimationFrame(animId);
   }, [isPlaying, isPaused, isTheaterMode, revealedCount, ceremonyPhase]);
 
-  // Cinematic ambient tension pulse while ceremony is running
+  // Background music: plays loaded custom MP3 if provided, otherwise subtle cinema pulse
   useEffect(() => {
+    const audioEl = bgAudioRef.current;
+    if (customMusicUrl && audioEl) {
+      audioEl.volume = 0.42;
+      if (isPlaying && !isPaused && soundEnabled) {
+        audioEl.play().catch(() => {});
+      } else {
+        audioEl.pause();
+      }
+      return;
+    }
     if (!isPlaying || isPaused || !soundEnabled) return;
     let beat = 0;
     playCinematicSwirlPulse(audioRef, beat++);
@@ -381,24 +411,43 @@ export function TournamentDrawCeremony({
       playCinematicSwirlPulse(audioRef, beat++);
     }, 850);
     return () => window.clearInterval(musicTimer);
-  }, [isPlaying, isPaused, soundEnabled]);
+  }, [isPlaying, isPaused, soundEnabled, customMusicUrl]);
 
-  // 10-second per-draw dramatic pacing: 4s swirling bucket suspense -> 6s giant portrait / VS reveal
+  // Dramatic pacing: 5s Opening Announcement -> 4s Swirling Bucket -> 6s Giant Portrait / VS Clash (10s per draw)
   useEffect(() => {
     if (!isPlaying || isPaused || !session?.drawOrder) return;
     if (revealedCount >= session.drawOrder.length && ceremonyPhase === "reveal") {
       const doneTimer = window.setTimeout(() => {
         setIsPlaying(false);
         if (soundEnabled) playRevealFanfare(audioRef, 1);
+        speakBroadcastAnnouncement("The official draw is complete. Best of luck to all players!", soundEnabled);
       }, 6000);
       return () => window.clearTimeout(doneTimer);
     }
 
+    if (ceremonyPhase === "intro") {
+      const introTimer = window.setTimeout(() => {
+        setCeremonyPhase("swirl");
+      }, 5000);
+      return () => window.clearTimeout(introTimer);
+    }
+
     if (ceremonyPhase === "swirl") {
       const revealTimer = window.setTimeout(() => {
-        setRevealedCount((c) => Math.min(session.drawOrder.length, c + 1));
+        const nextIdx = Math.min(session.drawOrder.length, revealedCount + 1);
+        const drawn = session.drawOrder[nextIdx - 1];
+        setRevealedCount(nextIdx);
         setCeremonyPhase("reveal");
         if (soundEnabled) playRevealFanfare(audioRef, revealedCount);
+        if (drawn) {
+          const sameGroup = session.drawOrder.slice(0, nextIdx).filter((a) => a.groupName === drawn.groupName);
+          if (sameGroup.length >= 2 && sameGroup.length % 2 === 0) {
+            const opp = sameGroup[sameGroup.length - 2];
+            speakBroadcastAnnouncement(`${drawn.groupName} clash: ${opp.playerName} versus ${drawn.playerName}!`, soundEnabled);
+          } else {
+            speakBroadcastAnnouncement(`Drawn to ${drawn.groupName}, Slot ${drawn.slotIndex}: ${drawn.playerName}!`, soundEnabled);
+          }
+        }
       }, 4000);
       return () => window.clearTimeout(revealTimer);
     }
@@ -475,10 +524,15 @@ export function TournamentDrawCeremony({
       ],
     });
     setRevealedCount(0);
-    setCeremonyPhase("swirl");
+    setCeremonyPhase("intro");
     setIsPaused(false);
     setIsPlaying(true);
-    setStatusMsg("DEMO PREVIEW: 10s-per-draw dramatic ceremony started!");
+    if (soundEnabled) playRevealFanfare(audioRef, 0);
+    speakBroadcastAnnouncement(
+      `Welcome to The Q Club Snooker Open Championship at Pasighat! Let the official draw begin.`,
+      soundEnabled
+    );
+    setStatusMsg("DEMO PREVIEW: Opening announcement + 10s-per-draw dramatic ceremony started!");
   }
 
   async function handleExecuteDraw() {
@@ -503,10 +557,15 @@ export function TournamentDrawCeremony({
       if (!res.ok || !payload.ok) throw new Error(payload.error || "Draw execution failed");
       setSession(payload.session);
       setRevealedCount(0);
-      setCeremonyPhase("swirl");
+      setCeremonyPhase("intro");
       setIsPaused(false);
       setIsPlaying(true);
       openTheaterFullscreen();
+      if (soundEnabled) playRevealFanfare(audioRef, 0);
+      speakBroadcastAnnouncement(
+        `Welcome to ${tournament?.name || "The Q Club Snooker Open Championship"} at Pasighat! Let the official draw begin.`,
+        soundEnabled
+      );
       setStatusMsg("Draw committed and saved. Ceremony reveal started!");
     } catch (err) {
       setErrorMsg(String(err.message || err));
@@ -598,6 +657,7 @@ export function TournamentDrawCeremony({
 
   return (
     <main style={{ minHeight: "100vh", background: "radial-gradient(circle at top, #0d2a1b 0%, #050f0a 70%)", color: "#f7fbf8", padding: "24px", fontFamily: "Inter, system-ui, sans-serif" }}>
+      {customMusicUrl ? <audio ref={bgAudioRef} src={customMusicUrl} loop preload="auto" /> : null}
       {isTheaterMode ? (
         <div
           ref={theaterRef}
@@ -631,7 +691,17 @@ export function TournamentDrawCeremony({
           </div>
 
           <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 28, minHeight: 0, padding: "12px 0" }}>
-            {ceremonyPhase === "swirl" || !latestRevealed ? (
+            {ceremonyPhase === "intro" ? (
+              <div style={{ textAlign: "center", maxWidth: 980, padding: 36, borderRadius: 24, border: "3px solid #f2d16b", background: "radial-gradient(circle, rgba(22,61,40,0.92), rgba(7,22,14,0.96))", boxShadow: "0 0 60px rgba(242, 209, 107, 0.35)" }}>
+                <div style={{ fontSize: 16, letterSpacing: 4, fontWeight: 900, color: "#7df0ad" }}>WELCOME TO</div>
+                <div style={{ fontSize: "clamp(32px, 5vw, 66px)", fontWeight: 950, marginTop: 12, lineHeight: 1.1, background: "linear-gradient(135deg, #ffffff, #f2d16b)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>
+                  THE Q CLUB SNOOKER OPEN CHAMPIONSHIP
+                </div>
+                <div style={{ fontSize: "clamp(18px, 2.2vw, 28px)", fontWeight: 800, color: "#f2d16b", marginTop: 12, letterSpacing: 2 }}>
+                  PASIGHAT • OFFICIAL DRAW OF LOTS
+                </div>
+              </div>
+            ) : ceremonyPhase === "swirl" || !latestRevealed ? (
               <div style={{ textAlign: "center" }}>
                 <div style={{ fontSize: 20, color: "#f2d16b", fontWeight: 900, letterSpacing: 2, marginBottom: 12 }}>
                   {isPlaying ? `SWIRLING DRAW BUCKET • CONTENDER #${revealedCount + 1}` : "SWIRLING DRAW BUCKET — STAND BY FOR REVEAL"}
@@ -800,6 +870,21 @@ export function TournamentDrawCeremony({
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 16 }}>
               <button className="btn primary" onClick={handleExecuteDraw}>🎲 Start Cryptographic Draw</button>
               <button className="btn" onClick={handleTestDramaticTwirl}>🎬 Test Dramatic Twirl (With Photos)</button>
+              <label className="btn" style={{ cursor: "pointer", margin: 0 }}>
+                🎵 {customMusicName ? `Music: ${customMusicName.slice(0, 14)}` : "Load Custom MP3"}
+                <input
+                  type="file"
+                  accept="audio/*"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    if (customMusicUrl) URL.revokeObjectURL(customMusicUrl);
+                    setCustomMusicUrl(URL.createObjectURL(file));
+                    setCustomMusicName(file.name);
+                  }}
+                />
+              </label>
               <button className="btn" onClick={() => setIsPaused((p) => !p)} disabled={!isPlaying}>
                 {isPaused ? "▶️ Resume Animation" : "⏸️ Pause Animation"}
               </button>
