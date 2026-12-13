@@ -302,21 +302,40 @@ export function calculateGroupStandings({
 // LIVE SNOOKER SCOREBOARD, BREAK TRACKING & AUTOMATIC PLAYER STATS
 // ============================================================================
 
+export const SNOOKER_FINAL_ORDER = ["yellow", "green", "brown", "blue", "pink", "black"];
+
+export function getSnookerRemainingPoints(state) {
+  const reds = Math.max(0, Number(state?.redsRemaining ?? 0));
+  const phase = state?.phase || "RED";
+  if (phase === "RESPOT_BLACK") return 7;
+  if (phase === "FINAL_COLOURS") {
+    const idx = Math.max(0, Number(state?.finalColourIndex ?? 0));
+    return SNOOKER_FINAL_ORDER.slice(idx).reduce((sum, k) => sum + (SNOOKER_BALL_VALUES[k] || 0), 0);
+  }
+  return reds * 8 + (phase === "COLOUR" ? 7 : 0) + 27;
+}
+
 export function createInitialSnookerMatchState({
   matchId = "match_1",
   tournamentId = null,
   tableKey = "t1",
   venue = "The Q Club Pasighat",
   bestOfFrames = 3,
+  redsTotal = 15,
   player1 = { id: "p1", name: "Player 1" },
   player2 = { id: "p2", name: "Player 2" },
 }) {
+  const normalizedReds = Number(redsTotal) === 6 ? 6 : 15;
   return {
     matchId,
     tournamentId,
     tableKey: String(tableKey || "t1").toLowerCase(),
     venue,
     bestOfFrames: Math.max(1, Math.floor(Number(bestOfFrames) || 3)),
+    redsTotal: normalizedReds,
+    redsRemaining: normalizedReds,
+    phase: "RED", // RED | COLOUR | FINAL_COLOURS | RESPOT_BLACK
+    finalColourIndex: 0,
     status: "live", // scheduled | ready | live | frame_completed | completed | suspended | abandoned
     currentFrame: 1,
     activePlayer: 1, // 1 | 2
@@ -398,10 +417,61 @@ export function applySnookerScoringAction(prevState, action) {
   };
 
   if (action?.type === "POT") {
-    const pts = Number(action.points ?? SNOOKER_BALL_VALUES[action.ball] ?? 0);
+    const ballKey = action.ball ? String(action.ball).toLowerCase() : "";
+    const phase = prevState.phase || "RED";
+    const redsRemaining = Number(prevState.redsRemaining ?? (prevState.redsTotal || 15));
+    const finalColourIndex = Number(prevState.finalColourIndex ?? 0);
+    const isFreeBall = Boolean(action.isFreeBall || prevState.freeBallActive);
+    let pts = Number(action.points ?? SNOOKER_BALL_VALUES[ballKey] ?? 0);
+
+    if (ballKey) {
+      if (action.extraRed) {
+        if (ballKey !== "red" || phase !== "COLOUR" || redsRemaining <= 0) return prevState;
+        pts = 1;
+        next.redsRemaining = redsRemaining - 1;
+        next.phase = "COLOUR";
+      } else if (isFreeBall) {
+        if (phase === "RED") {
+          pts = 1;
+          next.phase = "COLOUR";
+        } else if (phase === "FINAL_COLOURS") {
+          const expectedKey = SNOOKER_FINAL_ORDER[finalColourIndex];
+          if (!expectedKey) return prevState;
+          pts = Number(SNOOKER_BALL_VALUES[expectedKey] || 0);
+          // Free ball on final colours does not advance finalColourIndex
+        } else {
+          return prevState;
+        }
+      } else if (phase === "RED") {
+        if (ballKey !== "red" || redsRemaining <= 0) return prevState;
+        pts = 1;
+        next.redsRemaining = redsRemaining - 1;
+        next.phase = "COLOUR";
+      } else if (phase === "COLOUR") {
+        if (ballKey === "red" || !SNOOKER_BALL_VALUES[ballKey]) return prevState;
+        pts = Number(SNOOKER_BALL_VALUES[ballKey]);
+        if (redsRemaining > 0) {
+          next.phase = "RED";
+        } else {
+          next.phase = "FINAL_COLOURS";
+          next.finalColourIndex = 0;
+        }
+      } else if (phase === "FINAL_COLOURS") {
+        const expectedKey = SNOOKER_FINAL_ORDER[finalColourIndex];
+        if (ballKey !== expectedKey) return prevState;
+        pts = Number(SNOOKER_BALL_VALUES[ballKey]);
+        next.finalColourIndex = finalColourIndex + 1;
+        if (next.finalColourIndex >= SNOOKER_FINAL_ORDER.length) {
+          next.phase = "RESPOT_BLACK";
+        }
+      } else if (phase === "RESPOT_BLACK") {
+        if (ballKey !== "black") return prevState;
+        pts = 7;
+      }
+    }
+
     if (pts <= 0) return prevState;
     const activeKey = next.activePlayer === 1 ? "player1" : "player2";
-    const isFreeBall = Boolean(action.isFreeBall || prevState.freeBallActive);
     next[activeKey] = {
       ...next[activeKey],
       score: Number(next[activeKey].score || 0) + pts,
@@ -423,10 +493,41 @@ export function applySnookerScoringAction(prevState, action) {
         },
       ];
     }
+  } else if (action?.type === "RED_GONE") {
+    const redsRemaining = Number(prevState.redsRemaining ?? (prevState.redsTotal || 15));
+    if (redsRemaining <= 0) return prevState;
+    const nextReds = redsRemaining - 1;
+    next.redsRemaining = nextReds;
+    if (nextReds === 0 && (prevState.phase || "RED") === "RED") {
+      next.phase = "FINAL_COLOURS";
+      next.finalColourIndex = 0;
+    }
+    next.auditLog = [
+      ...(next.auditLog || []),
+      {
+        type: "RED_GONE_NO_POINT",
+        redsRemaining: nextReds,
+        actor,
+        timestamp: nowIso,
+      },
+    ];
+  } else if (action?.type === "SET_REDS_FORMAT") {
+    const normalizedReds = Number(action.redsTotal) === 6 ? 6 : 15;
+    next.redsTotal = normalizedReds;
+    next.redsRemaining = normalizedReds;
+    next.phase = "RED";
+    next.finalColourIndex = 0;
+    next.lastFoul = null;
+    next.freeBallActive = false;
   } else if (action?.type === "FOUL") {
     const offenderSlot = next.activePlayer === 1 ? 1 : 2;
     const beneficiarySlot = offenderSlot === 1 ? 2 : 1;
-    const penalty = Math.max(4, Math.min(7, Math.floor(Number(action.penalty || 4))));
+    const isBlackPenalty =
+      prevState.phase === "RESPOT_BLACK" ||
+      (prevState.phase === "FINAL_COLOURS" && Number(prevState.finalColourIndex || 0) === 5);
+    const penalty = isBlackPenalty
+      ? 7
+      : Math.max(4, Math.min(7, Math.floor(Number(action.penalty || 4))));
     const playAgain = Boolean(action.playAgain);
     const isMiss = Boolean(action.isMiss);
     next = finalizeVisitBreak(next, nowIso);
@@ -438,6 +539,11 @@ export function applySnookerScoringAction(prevState, action) {
     };
     next.activePlayer = playAgain ? offenderSlot : beneficiarySlot;
     next.freeBallActive = false;
+    if ((prevState.phase || "RED") === "COLOUR") {
+      const redsRemaining = Number(prevState.redsRemaining ?? (prevState.redsTotal || 15));
+      next.phase = redsRemaining > 0 ? "RED" : "FINAL_COLOURS";
+      if (redsRemaining === 0) next.finalColourIndex = 0;
+    }
     next.lastFoul = {
       offenderSlot,
       beneficiarySlot,
@@ -483,6 +589,8 @@ export function applySnookerScoringAction(prevState, action) {
       },
     ];
   } else if (action?.type === "TOGGLE_FREE_BALL" || action?.type === "SET_FREE_BALL") {
+    const phase = prevState.phase || "RED";
+    if (phase !== "RED" && phase !== "FINAL_COLOURS") return prevState;
     next.freeBallActive =
       action.active !== undefined ? Boolean(action.active) : !Boolean(prevState.freeBallActive);
   } else if (action?.type === "END_VISIT" || action?.type === "SWITCH_PLAYER") {
@@ -490,6 +598,11 @@ export function applySnookerScoringAction(prevState, action) {
     next.activePlayer = next.activePlayer === 1 ? 2 : 1;
     next.lastFoul = null;
     next.freeBallActive = false;
+    if ((prevState.phase || "RED") === "COLOUR") {
+      const redsRemaining = Number(prevState.redsRemaining ?? (prevState.redsTotal || 15));
+      next.phase = redsRemaining > 0 ? "RED" : "FINAL_COLOURS";
+      if (redsRemaining === 0) next.finalColourIndex = 0;
+    }
   } else if (action?.type === "COMPLETE_FRAME") {
     next = finalizeVisitBreak(next, nowIso);
     const s1 = Number(next.player1.score || 0);
@@ -515,6 +628,9 @@ export function applySnookerScoringAction(prevState, action) {
     next.player1 = { ...next.player1, frames: f1, score: matchDone ? s1 : 0 };
     next.player2 = { ...next.player2, frames: f2, score: matchDone ? s2 : 0 };
     next.currentFrame = matchDone ? next.currentFrame : next.currentFrame + 1;
+    next.redsRemaining = Number(next.redsTotal || 15);
+    next.phase = "RED";
+    next.finalColourIndex = 0;
     next.lastFoul = null;
     next.freeBallActive = false;
     next.status = matchDone ? "completed" : "frame_completed";

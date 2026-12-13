@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
+  SNOOKER_FINAL_ORDER,
   applySnookerScoringAction,
   createInitialSnookerMatchState,
+  getSnookerRemainingPoints,
 } from "../lib/tournament-draw-helpers";
 
 function PlayerAvatar({ name, photoUrl, size = 32 }) {
@@ -306,71 +308,160 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
         </section>
 
         <section style={{ marginTop: 16, padding: 16, borderRadius: 14, border: "1px solid #294735", background: "#0a1d14" }}>
-          {match.freeBallActive ? (
-            <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 10, border: "1px solid #38bdf8", background: "#082f49", color: "#e0f2fe", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-              <div style={{ fontSize: 13, fontWeight: 700 }}>
-                🎱 <strong>FREE BALL ACTIVE</strong> — Tap the value of the ball &ldquo;on&rdquo; (Red +1 if Reds remain, or the Colour on).
-              </div>
-              <div style={{ display: "flex", gap: 8 }}>
-                <button
-                  className="btn primary"
-                  onClick={() => dispatchAction({ type: "POT", ball: "red", points: 1, isFreeBall: true })}
-                >
-                  🎱 Pot Free Ball (+1)
-                </button>
-                <button
-                  className="btn"
-                  onClick={() => dispatchAction({ type: "SET_FREE_BALL", active: false })}
-                >
-                  Cancel Free Ball
-                </button>
-              </div>
-            </div>
-          ) : null}
+          {(() => {
+            const phase = match.phase || "RED";
+            const redsRemaining = Number(match.redsRemaining ?? (match.redsTotal || 15));
+            const finalIdx = Number(match.finalColourIndex ?? 0);
+            const expectedFinal = SNOOKER_FINAL_ORDER[finalIdx] || "black";
+            const remainingPts = getSnookerRemainingPoints(match);
+            const ballOnText = match.freeBallActive
+              ? "FREE BALL (Nominate any ball)"
+              : phase === "RED"
+              ? `RED (${redsRemaining} left)`
+              : phase === "COLOUR"
+              ? "ANY COLOUR"
+              : phase === "FINAL_COLOURS"
+              ? `FINAL COLOUR: ${expectedFinal.toUpperCase()}`
+              : "RE-SPOTTED BLACK";
 
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-            {BALL_BUTTONS.map((b) => (
-              <button
-                key={b.key}
-                onClick={() => dispatchAction({ type: "POT", ball: b.key, points: b.pts })}
-                style={{ padding: "14px 18px", borderRadius: 10, border: "1px solid #444", background: b.bg, color: b.fg, fontWeight: 900, cursor: "pointer" }}
-              >
-                {b.label}
-              </button>
-            ))}
-          </div>
+            const isBallAllowed = (ballKey) => {
+              if (match.freeBallActive) return true;
+              if (phase === "RED") return ballKey === "red" && redsRemaining > 0;
+              if (phase === "COLOUR") return ballKey !== "red";
+              if (phase === "FINAL_COLOURS") return ballKey === expectedFinal;
+              if (phase === "RESPOT_BLACK") return ballKey === "black";
+              return true;
+            };
 
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 14 }}>
-            <button className="btn" onClick={() => dispatchAction({ type: "END_VISIT" })}>🔄 End Visit / Switch Player</button>
-            {[4, 5, 6, 7].map((pen) => (
-              <button key={pen} className="btn" onClick={() => dispatchAction({ type: "FOUL", penalty: pen })}>
-                ⚠️ Foul +{pen}
-              </button>
-            ))}
-            <button
-              className={`btn ${match.freeBallActive ? "primary" : ""}`}
-              onClick={() => dispatchAction({ type: "TOGGLE_FREE_BALL" })}
-              title="Award Free Ball after a foul when snookered on all balls on"
-            >
-              🎱 Free Ball
-            </button>
-            <button className="btn" onClick={() => dispatchAction({ type: "UNDO" })}>↩️ Undo Last</button>
-            <button
-              className="btn"
-              onClick={() => {
-                const s1 = Number(match.player1?.score || 0);
-                const s2 = Number(match.player2?.score || 0);
-                if (s1 === s2) {
-                  setTiePrompt(true);
-                  return;
-                }
-                setTiePrompt(false);
-                dispatchAction({ type: "COMPLETE_FRAME" });
-              }}
-            >
-              🏁 Complete Frame
-            </button>
-          </div>
+            return (
+              <>
+                <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 12, paddingBottom: 10, borderBottom: "1px solid #1e3b2b" }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+                    <span style={{ padding: "4px 10px", borderRadius: 999, background: "#143d27", border: "1px solid #d9b44a", color: "#fde68a", fontSize: 12, fontWeight: 900 }}>
+                      BALL ON: {ballOnText}
+                    </span>
+                    <span style={{ fontSize: 12, color: "#9fb3a6", fontWeight: 700 }}>
+                      Reds Left: <strong style={{ color: "#fff" }}>{redsRemaining}</strong> • Max Remaining: <strong style={{ color: "#d9b44a" }}>{remainingPts} pts</strong>
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span style={{ fontSize: 12, color: "#9fb3a6" }}>Format:</span>
+                    {[6, 15].map((cnt) => (
+                      <button
+                        key={cnt}
+                        className={`btn ${(match.redsTotal || 15) === cnt ? "primary" : ""}`}
+                        style={{ padding: "4px 10px", fontSize: 12 }}
+                        onClick={() => dispatchAction({ type: "SET_REDS_FORMAT", redsTotal: cnt })}
+                      >
+                        {cnt} Reds
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {match.freeBallActive ? (
+                  <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 10, border: "1px solid #38bdf8", background: "#082f49", color: "#e0f2fe", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                    <div style={{ fontSize: 13, fontWeight: 700 }}>
+                      🎱 <strong>FREE BALL ACTIVE</strong> — Tap the value of the ball &ldquo;on&rdquo; (Red +1 if Reds remain, or {expectedFinal.toUpperCase()} on final colours).
+                    </div>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        className="btn primary"
+                        onClick={() => dispatchAction({ type: "POT", ball: phase === "FINAL_COLOURS" ? expectedFinal : "red", isFreeBall: true })}
+                      >
+                        🎱 Pot Free Ball ({phase === "FINAL_COLOURS" ? expectedFinal.toUpperCase() : "+1"})
+                      </button>
+                      <button
+                        className="btn"
+                        onClick={() => dispatchAction({ type: "SET_FREE_BALL", active: false })}
+                      >
+                        Cancel Free Ball
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+                  {BALL_BUTTONS.map((b) => {
+                    const allowed = isBallAllowed(b.key);
+                    return (
+                      <button
+                        key={b.key}
+                        disabled={!allowed}
+                        onClick={() => dispatchAction({ type: "POT", ball: b.key, points: b.pts })}
+                        style={{
+                          padding: "14px 18px",
+                          borderRadius: 10,
+                          border: allowed ? "2px solid #d9b44a" : "1px solid #333",
+                          background: b.bg,
+                          color: b.fg,
+                          fontWeight: 900,
+                          cursor: allowed ? "pointer" : "not-allowed",
+                          opacity: allowed ? 1 : 0.25,
+                          transition: "opacity 120ms ease",
+                        }}
+                      >
+                        {b.label}
+                      </button>
+                    );
+                  })}
+                  {phase === "COLOUR" && redsRemaining > 0 && !match.freeBallActive ? (
+                    <button
+                      className="btn"
+                      style={{ padding: "10px 12px", fontSize: 12 }}
+                      title="If 2 Reds were potted in the same shot, tap +1 Extra Red before potting the colour"
+                      onClick={() => dispatchAction({ type: "POT", ball: "red", extraRed: true })}
+                    >
+                      +1 Extra Red (2 Reds in 1 shot)
+                    </button>
+                  ) : null}
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginTop: 14 }}>
+                  <button className="btn" onClick={() => dispatchAction({ type: "END_VISIT" })}>🔄 End Visit / Switch Player</button>
+                  {[4, 5, 6, 7].map((pen) => (
+                    <button key={pen} className="btn" onClick={() => dispatchAction({ type: "FOUL", penalty: pen })}>
+                      ⚠️ Foul +{pen}
+                    </button>
+                  ))}
+                  {(phase === "RED" || phase === "FINAL_COLOURS") ? (
+                    <button
+                      className={`btn ${match.freeBallActive ? "primary" : ""}`}
+                      onClick={() => dispatchAction({ type: "TOGGLE_FREE_BALL" })}
+                      title="Award Free Ball after a foul when snookered on all balls on"
+                    >
+                      🎱 Free Ball
+                    </button>
+                  ) : null}
+                  {redsRemaining > 0 ? (
+                    <button
+                      className="btn"
+                      onClick={() => dispatchAction({ type: "RED_GONE" })}
+                      title="Decrement Reds Remaining without scoring (e.g. Red potted on a foul or knocked off table)"
+                    >
+                      🔴 Red Gone (No Point)
+                    </button>
+                  ) : null}
+                  <button className="btn" onClick={() => dispatchAction({ type: "UNDO" })}>↩️ Undo Last</button>
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      const s1 = Number(match.player1?.score || 0);
+                      const s2 = Number(match.player2?.score || 0);
+                      if (s1 === s2) {
+                        setTiePrompt(true);
+                        return;
+                      }
+                      setTiePrompt(false);
+                      dispatchAction({ type: "COMPLETE_FRAME" });
+                    }}
+                  >
+                    🏁 Complete Frame
+                  </button>
+                </div>
+              </>
+            );
+          })()}
 
           {match.lastFoul ? (
             <div style={{ marginTop: 12, padding: "10px 14px", borderRadius: 10, border: "1px solid #d9b44a", background: "#1e2918", color: "#fef3c7", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>

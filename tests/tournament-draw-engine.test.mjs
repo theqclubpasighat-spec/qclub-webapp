@@ -379,3 +379,55 @@ test("snooker foul play-again, free ball, and tied-frame rules", () => {
   assert.equal(m.player1.frames, beforeTieComplete.player1.frames);
   assert.equal(m.player2.frames, beforeTieComplete.player2.frames);
 });
+
+test("snooker ball-on sequence: blocks consecutive reds, enforces final colours, supports 6-reds & red gone", () => {
+  let m = createInitialSnookerMatchState({
+    matchId: "m-seq-1",
+    tournamentId: "t-seq",
+    tableKey: "t1",
+    redsTotal: 6,
+    player1: { id: "p1", name: "Kamin" },
+    player2: { id: "p2", name: "Jombo" },
+  });
+  assert.equal(m.redsRemaining, 6);
+  assert.equal(m.phase, "RED");
+
+  // Cannot pot colour before red
+  m = applySnookerScoringAction(m, { type: "POT", ball: "black" });
+  assert.equal(m.player1.score, 0);
+
+  // Pot red -> phase becomes COLOUR, second red is blocked
+  m = applySnookerScoringAction(m, { type: "POT", ball: "red" });
+  assert.equal(m.phase, "COLOUR");
+  assert.equal(m.redsRemaining, 5);
+  m = applySnookerScoringAction(m, { type: "POT", ball: "red" });
+  assert.equal(m.player1.score, 1); // blocked!
+
+  // Extra red (2 reds in 1 shot) works
+  m = applySnookerScoringAction(m, { type: "POT", ball: "red", extraRed: true });
+  assert.equal(m.player1.score, 2);
+  assert.equal(m.redsRemaining, 4);
+  assert.equal(m.phase, "COLOUR");
+
+  // Pot black -> back to RED
+  m = applySnookerScoringAction(m, { type: "POT", ball: "black" });
+  assert.equal(m.player1.score, 9);
+  assert.equal(m.phase, "RED");
+
+  // 4 reds gone without point -> transitions to FINAL_COLOURS
+  for (let i = 0; i < 4; i++) {
+    m = applySnookerScoringAction(m, { type: "RED_GONE" });
+  }
+  assert.equal(m.redsRemaining, 0);
+  assert.equal(m.phase, "FINAL_COLOURS");
+
+  // Cannot pot blue when yellow is on
+  m = applySnookerScoringAction(m, { type: "POT", ball: "blue" });
+  assert.equal(m.player1.score, 9);
+
+  // Must pot yellow -> green -> brown -> blue -> pink -> black in order
+  for (const c of ["yellow", "green", "brown", "blue", "pink", "black"]) {
+    m = applySnookerScoringAction(m, { type: "POT", ball: c });
+  }
+  assert.equal(m.player1.score, 9 + 2 + 3 + 4 + 5 + 6 + 7);
+});
