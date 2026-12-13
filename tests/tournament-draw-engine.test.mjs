@@ -333,3 +333,49 @@ test("Cross-group knockout progression generates Quarterfinals -> Semifinals -> 
   assert.equal(rounds[1].matches.length, 2);
   assert.equal(rounds[2].matches.length, 1);
 });
+
+test("snooker foul play-again, free ball, and tied-frame rules", () => {
+  let m = createInitialSnookerMatchState({
+    matchId: "m-rules-1",
+    tournamentId: "t-rules",
+    tableKey: "t1",
+    bestOfFrames: 3,
+    player1: { id: "p1", name: "Kamin" },
+    player2: { id: "p2", name: "Jombo" },
+  });
+
+  // Player 1 pots Red (+1), then commits Foul +4
+  m = applySnookerScoringAction(m, { type: "POT", ball: "red" });
+  m = applySnookerScoringAction(m, { type: "FOUL", penalty: 4 });
+  assert.equal(m.player1.score, 1);
+  assert.equal(m.player2.score, 4);
+  assert.equal(m.activePlayer, 2);
+  assert.equal(m.currentBreak, 0);
+  assert.equal(m.lastFoul?.offenderSlot, 1);
+  assert.equal(m.lastFoul?.playAgain, false);
+
+  // Opponent puts Player 1 back in (Play Again)
+  m = applySnookerScoringAction(m, { type: "FOUL_PLAY_AGAIN", playAgain: true });
+  assert.equal(m.activePlayer, 1);
+  assert.equal(m.lastFoul?.playAgain, true);
+
+  // Opponent changes mind and decides to play + takes Free Ball (+1)
+  m = applySnookerScoringAction(m, { type: "FOUL_PLAY_AGAIN", playAgain: false });
+  assert.equal(m.activePlayer, 2);
+  m = applySnookerScoringAction(m, { type: "TOGGLE_FREE_BALL" });
+  assert.equal(m.freeBallActive, true);
+  m = applySnookerScoringAction(m, { type: "POT", ball: "red", points: 1 });
+  assert.equal(m.player2.score, 5);
+  assert.equal(m.currentBreak, 1);
+  assert.equal(m.freeBallActive, false);
+  assert.equal(m.lastFoul, null);
+  assert.equal(m.auditLog.some((e) => e.type === "FREE_BALL_POT" && e.points === 1), true);
+
+  // Tied frame without explicit winnerSlot must not silently award frame
+  m = applySnookerScoringAction(m, { type: "CORRECTION", playerSlot: 1, newScore: 20, reason: "Tie test" });
+  m = applySnookerScoringAction(m, { type: "CORRECTION", playerSlot: 2, newScore: 20, reason: "Tie test" });
+  const beforeTieComplete = m;
+  m = applySnookerScoringAction(m, { type: "COMPLETE_FRAME" });
+  assert.equal(m.player1.frames, beforeTieComplete.player1.frames);
+  assert.equal(m.player2.frames, beforeTieComplete.player2.frames);
+});

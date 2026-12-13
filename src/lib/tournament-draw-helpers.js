@@ -325,6 +325,8 @@ export function createInitialSnookerMatchState({
     currentBreak: 0,
     completedBreaks: [], // { playerId, playerName, frameNumber, breakScore, isFreeBall, recordedAt }
     frameHistory: [],
+    lastFoul: null,
+    freeBallActive: false,
     undoStack: [],
     auditLog: [],
     updatedAt: new Date().toISOString(),
@@ -399,32 +401,103 @@ export function applySnookerScoringAction(prevState, action) {
     const pts = Number(action.points ?? SNOOKER_BALL_VALUES[action.ball] ?? 0);
     if (pts <= 0) return prevState;
     const activeKey = next.activePlayer === 1 ? "player1" : "player2";
+    const isFreeBall = Boolean(action.isFreeBall || prevState.freeBallActive);
     next[activeKey] = {
       ...next[activeKey],
       score: Number(next[activeKey].score || 0) + pts,
       totalPoints: Number(next[activeKey].totalPoints || 0) + pts,
     };
     next.currentBreak = Number(next.currentBreak || 0) + pts;
+    next.lastFoul = null;
+    next.freeBallActive = false;
     next.status = "live";
+    if (isFreeBall) {
+      next.auditLog = [
+        ...(next.auditLog || []),
+        {
+          type: "FREE_BALL_POT",
+          playerSlot: next.activePlayer,
+          points: pts,
+          actor,
+          timestamp: nowIso,
+        },
+      ];
+    }
   } else if (action?.type === "FOUL") {
+    const offenderSlot = next.activePlayer === 1 ? 1 : 2;
+    const beneficiarySlot = offenderSlot === 1 ? 2 : 1;
     const penalty = Math.max(4, Math.min(7, Math.floor(Number(action.penalty || 4))));
+    const playAgain = Boolean(action.playAgain);
+    const isMiss = Boolean(action.isMiss);
     next = finalizeVisitBreak(next, nowIso);
-    const opponentKey = next.activePlayer === 1 ? "player2" : "player1";
+    const opponentKey = beneficiarySlot === 1 ? "player1" : "player2";
     next[opponentKey] = {
       ...next[opponentKey],
       score: Number(next[opponentKey].score || 0) + penalty,
       totalPoints: Number(next[opponentKey].totalPoints || 0) + penalty,
     };
-    next.activePlayer = next.activePlayer === 1 ? 2 : 1;
+    next.activePlayer = playAgain ? offenderSlot : beneficiarySlot;
+    next.freeBallActive = false;
+    next.lastFoul = {
+      offenderSlot,
+      beneficiarySlot,
+      penalty,
+      isMiss,
+      playAgain,
+      timestamp: nowIso,
+    };
+    next.auditLog = [
+      ...(next.auditLog || []),
+      {
+        type: "FOUL",
+        offenderSlot,
+        beneficiarySlot,
+        penalty,
+        isMiss,
+        playAgain,
+        actor,
+        timestamp: nowIso,
+      },
+    ];
     next.status = "live";
+  } else if (action?.type === "FOUL_PLAY_AGAIN") {
+    if (!prevState.lastFoul) return prevState;
+    const playAgain = action.playAgain !== false;
+    next.activePlayer = playAgain
+      ? prevState.lastFoul.offenderSlot
+      : prevState.lastFoul.beneficiarySlot;
+    next.freeBallActive = false;
+    next.lastFoul = {
+      ...prevState.lastFoul,
+      playAgain,
+    };
+    next.auditLog = [
+      ...(next.auditLog || []),
+      {
+        type: "FOUL_PLAY_AGAIN",
+        offenderSlot: prevState.lastFoul.offenderSlot,
+        beneficiarySlot: prevState.lastFoul.beneficiarySlot,
+        playAgain,
+        actor,
+        timestamp: nowIso,
+      },
+    ];
+  } else if (action?.type === "TOGGLE_FREE_BALL" || action?.type === "SET_FREE_BALL") {
+    next.freeBallActive =
+      action.active !== undefined ? Boolean(action.active) : !Boolean(prevState.freeBallActive);
   } else if (action?.type === "END_VISIT" || action?.type === "SWITCH_PLAYER") {
     next = finalizeVisitBreak(next, nowIso);
     next.activePlayer = next.activePlayer === 1 ? 2 : 1;
+    next.lastFoul = null;
+    next.freeBallActive = false;
   } else if (action?.type === "COMPLETE_FRAME") {
     next = finalizeVisitBreak(next, nowIso);
     const s1 = Number(next.player1.score || 0);
     const s2 = Number(next.player2.score || 0);
-    const winnerSlot = action.winnerSlot || (s1 >= s2 ? 1 : 2);
+    if (s1 === s2 && !action.winnerSlot) {
+      return prevState;
+    }
+    const winnerSlot = action.winnerSlot || (s1 > s2 ? 1 : 2);
     const f1 = Number(next.player1.frames || 0) + (winnerSlot === 1 ? 1 : 0);
     const f2 = Number(next.player2.frames || 0) + (winnerSlot === 2 ? 1 : 0);
     const framesToWin = Math.ceil(next.bestOfFrames / 2);
@@ -442,6 +515,8 @@ export function applySnookerScoringAction(prevState, action) {
     next.player1 = { ...next.player1, frames: f1, score: matchDone ? s1 : 0 };
     next.player2 = { ...next.player2, frames: f2, score: matchDone ? s2 : 0 };
     next.currentFrame = matchDone ? next.currentFrame : next.currentFrame + 1;
+    next.lastFoul = null;
+    next.freeBallActive = false;
     next.status = matchDone ? "completed" : "frame_completed";
   } else if (action?.type === "SET_STATUS") {
     next.status = String(action.status || next.status);

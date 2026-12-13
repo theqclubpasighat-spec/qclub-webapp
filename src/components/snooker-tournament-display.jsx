@@ -75,6 +75,7 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
   const [statusMsg, setStatusMsg] = useState("");
   const [conflictMsg, setConflictMsg] = useState("");
   const [correctionReason, setCorrectionReason] = useState("");
+  const [tiePrompt, setTiePrompt] = useState(false);
 
   async function loadLatest() {
     try {
@@ -305,6 +306,28 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
         </section>
 
         <section style={{ marginTop: 16, padding: 16, borderRadius: 14, border: "1px solid #294735", background: "#0a1d14" }}>
+          {match.freeBallActive ? (
+            <div style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 10, border: "1px solid #38bdf8", background: "#082f49", color: "#e0f2fe", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>
+                🎱 <strong>FREE BALL ACTIVE</strong> — Tap the value of the ball &ldquo;on&rdquo; (Red +1 if Reds remain, or the Colour on).
+              </div>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  className="btn primary"
+                  onClick={() => dispatchAction({ type: "POT", ball: "red", points: 1, isFreeBall: true })}
+                >
+                  🎱 Pot Free Ball (+1)
+                </button>
+                <button
+                  className="btn"
+                  onClick={() => dispatchAction({ type: "SET_FREE_BALL", active: false })}
+                >
+                  Cancel Free Ball
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
             {BALL_BUTTONS.map((b) => (
               <button
@@ -324,9 +347,78 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
                 ⚠️ Foul +{pen}
               </button>
             ))}
+            <button
+              className={`btn ${match.freeBallActive ? "primary" : ""}`}
+              onClick={() => dispatchAction({ type: "TOGGLE_FREE_BALL" })}
+              title="Award Free Ball after a foul when snookered on all balls on"
+            >
+              🎱 Free Ball
+            </button>
             <button className="btn" onClick={() => dispatchAction({ type: "UNDO" })}>↩️ Undo Last</button>
-            <button className="btn" onClick={() => dispatchAction({ type: "COMPLETE_FRAME" })}>🏁 Complete Frame</button>
+            <button
+              className="btn"
+              onClick={() => {
+                const s1 = Number(match.player1?.score || 0);
+                const s2 = Number(match.player2?.score || 0);
+                if (s1 === s2) {
+                  setTiePrompt(true);
+                  return;
+                }
+                setTiePrompt(false);
+                dispatchAction({ type: "COMPLETE_FRAME" });
+              }}
+            >
+              🏁 Complete Frame
+            </button>
           </div>
+
+          {match.lastFoul ? (
+            <div style={{ marginTop: 12, padding: "10px 14px", borderRadius: 10, border: "1px solid #d9b44a", background: "#1e2918", color: "#fef3c7", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+              <div style={{ fontSize: 13 }}>
+                ⚠️ <strong>Foul +{match.lastFoul.penalty}</strong> awarded to{" "}
+                <strong>{match.lastFoul.beneficiarySlot === 1 ? match.player1.name : match.player2.name}</strong>. Referee decision:
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                <button
+                  className={`btn ${match.lastFoul.playAgain ? "primary" : ""}`}
+                  onClick={() => dispatchAction({ type: "FOUL_PLAY_AGAIN", playAgain: true })}
+                >
+                  🔁 Put {match.lastFoul.offenderSlot === 1 ? match.player1.name : match.player2.name} Back In (Play Again)
+                </button>
+                <button
+                  className={`btn ${!match.lastFoul.playAgain ? "primary" : ""}`}
+                  onClick={() => dispatchAction({ type: "FOUL_PLAY_AGAIN", playAgain: false })}
+                >
+                  ✅ {match.lastFoul.beneficiarySlot === 1 ? match.player1.name : match.player2.name} Plays
+                </button>
+                <button
+                  className={`btn ${match.freeBallActive ? "primary" : ""}`}
+                  onClick={() => dispatchAction({ type: "SET_FREE_BALL", active: !match.freeBallActive })}
+                >
+                  🎱 Free Ball
+                </button>
+              </div>
+            </div>
+          ) : null}
+
+          {tiePrompt ? (
+            <div style={{ marginTop: 12, padding: "10px 14px", borderRadius: 10, border: "1px solid #f59e0b", background: "#2a1b08", color: "#fef3c7", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+              <div style={{ fontSize: 13 }}>
+                ⚖️ <strong>Frame Tied ({match.player1.score}–{match.player2.score}):</strong> Play <strong>Re-spotted Black</strong> (pot Black +7 or Foul +7), or select tie-break winner:
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                <button className="btn" onClick={() => setTiePrompt(false)}>
+                  ⚫ Continue (Re-spotted Black)
+                </button>
+                <button className="btn" onClick={() => { setTiePrompt(false); dispatchAction({ type: "COMPLETE_FRAME", winnerSlot: 1 }); }}>
+                  Award Frame to {match.player1.name}
+                </button>
+                <button className="btn" onClick={() => { setTiePrompt(false); dispatchAction({ type: "COMPLETE_FRAME", winnerSlot: 2 }); }}>
+                  Award Frame to {match.player2.name}
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           <div style={{ display: "flex", gap: 10, marginTop: 14, flexWrap: "wrap" }}>
             <input
