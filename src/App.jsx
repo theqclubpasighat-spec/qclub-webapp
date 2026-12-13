@@ -10201,15 +10201,59 @@ function TournamentRegister({ data, admin, commit, startPayment, activeTournamen
                         className="badge"
                         style={{ justifyContent: "space-between", alignItems: "center", padding: "10px 12px", gap: 10 }}
                       >
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                          <span className="dot" />
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}>
+                          {p.photo ? (
+                            <img
+                              src={p.photo}
+                              alt={p.name}
+                              style={{
+                                width: 32,
+                                height: 32,
+                                borderRadius: "50%",
+                                objectFit: "cover",
+                                objectPosition: "center 18%",
+                                border: "1px solid #d9b44a",
+                              }}
+                            />
+                          ) : (
+                            <span className="dot" />
+                          )}
                           {p.name}
                         </span>
                         {admin ? (
-                          <button
-                            type="button"
-                            className="btn secondary"
-                            style={{ padding: "4px 10px", fontSize: 12 }}
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                            <label
+                              className="btn secondary"
+                              style={{ padding: "4px 10px", fontSize: 12, cursor: "pointer", margin: 0 }}
+                            >
+                              {p.photo ? "📷 Change" : "📷 Photo"}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                style={{ display: "none" }}
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  try {
+                                    const uploaded = await uploadImageToStorage(file, "players");
+                                    const nextPlayers = (data.players || []).map((pl) =>
+                                      pl.id === p.id
+                                        ? { ...pl, photo: uploaded.url, photoPath: uploaded.path }
+                                        : pl
+                                    );
+                                    commit({ ...data, players: nextPlayers });
+                                  } catch (err) {
+                                    alert(err?.message || "Failed to upload player photo.");
+                                  } finally {
+                                    e.target.value = "";
+                                  }
+                                }}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              className="btn secondary"
+                              style={{ padding: "4px 10px", fontSize: 12 }}
                             onClick={async () => {
                               const matches = Array.isArray(currentTournament.matches) ? currentTournament.matches : [];
                               const playedOrLive = matches.some(
@@ -10274,7 +10318,8 @@ function TournamentRegister({ data, admin, commit, startPayment, activeTournamen
                             }}
                           >
                             Remove
-                          </button>
+                            </button>
+                          </span>
                         ) : null}
                       </div>
                     ))}
