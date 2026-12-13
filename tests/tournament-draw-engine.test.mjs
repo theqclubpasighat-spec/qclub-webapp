@@ -463,4 +463,49 @@ test("snooker ball-on sequence: blocks consecutive reds, enforces final colours,
   const undone = applySnookerScoringAction(m3, { type: "UNDO" });
   assert.equal(undone.player1.frames, 1);
   assert.notEqual(undone.status, "completed");
+
+  // Final black non-tie -> FRAME_OVER (not RESPOT_BLACK)
+  let m4 = createInitialSnookerMatchState({
+    matchId: "m-final-black",
+    tournamentId: "t-fb",
+    tableKey: "t1",
+    redsTotal: 6,
+    player1: { id: "p1", name: "Kamin" },
+    player2: { id: "p2", name: "Jombo" },
+  });
+  for (let i = 0; i < 6; i++) m4 = applySnookerScoringAction(m4, { type: "RED_GONE" });
+  for (const c of ["yellow", "green", "brown", "blue", "pink"]) {
+    m4 = applySnookerScoringAction(m4, { type: "POT", ball: c });
+  }
+  // Free ball is NOT allowed when only Black remains
+  m4 = applySnookerScoringAction(m4, { type: "TOGGLE_FREE_BALL" });
+  assert.equal(m4.freeBallActive, false);
+  // Pot final black while ahead -> FRAME_OVER
+  m4 = applySnookerScoringAction(m4, { type: "POT", ball: "black" });
+  assert.equal(m4.phase, "FRAME_OVER");
+
+  // Tied after final black -> RESPOT_BLACK, and foul on RESPOT_BLACK ends frame (FRAME_OVER)
+  let m5 = createInitialSnookerMatchState({
+    matchId: "m-respot-foul",
+    tournamentId: "t-rf",
+    tableKey: "t1",
+    redsTotal: 6,
+    player1: { id: "p1", name: "Kamin" },
+    player2: { id: "p2", name: "Jombo" },
+  });
+  for (let i = 0; i < 6; i++) m5 = applySnookerScoringAction(m5, { type: "RED_GONE" });
+  for (const c of ["yellow", "green", "brown", "blue", "pink"]) {
+    m5 = applySnookerScoringAction(m5, { type: "POT", ball: c });
+  }
+  // Equalize score so potting black (7) ties it
+  m5 = applySnookerScoringAction(m5, { type: "CORRECTION", playerSlot: 2, newScore: 27, reason: "Tie setup" });
+  m5 = applySnookerScoringAction(m5, { type: "POT", ball: "black" });
+  assert.equal(m5.player1.score, 27);
+  assert.equal(m5.player2.score, 27);
+  assert.equal(m5.phase, "RESPOT_BLACK");
+  // Foul on re-spotted black -> +7 and FRAME_OVER immediately (no Play Again)
+  m5 = applySnookerScoringAction(m5, { type: "FOUL", penalty: 4 });
+  assert.equal(m5.player2.score, 34);
+  assert.equal(m5.phase, "FRAME_OVER");
+  assert.equal(m5.lastFoul, null);
 });

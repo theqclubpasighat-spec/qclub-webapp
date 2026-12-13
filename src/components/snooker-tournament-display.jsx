@@ -354,6 +354,8 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
               ? "MATCH COMPLETE"
               : match.freeBallActive
               ? "FREE BALL (Nominate any ball)"
+              : phase === "FRAME_OVER"
+              ? "ALL BALLS CLEARED — Complete Frame"
               : phase === "RED"
               ? `RED (${redsRemaining} left)`
               : phase === "COLOUR"
@@ -363,7 +365,7 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
               : "RE-SPOTTED BLACK";
 
             const isBallAllowed = (ballKey) => {
-              if (matchDecided) return false;
+              if (matchDecided || phase === "FRAME_OVER") return false;
               if (match.freeBallActive) return true;
               if (phase === "RED") return ballKey === "red" && redsRemaining > 0;
               if (phase === "COLOUR") return ballKey !== "red";
@@ -478,7 +480,7 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
                       ⚠️ Foul +{pen}
                     </button>
                   ))}
-                  {(phase === "RED" || phase === "FINAL_COLOURS") ? (
+                  {(phase === "RED" || (phase === "FINAL_COLOURS" && finalIdx < 5)) ? (
                     <button
                       className={`btn ${match.freeBallActive ? "primary" : ""}`}
                       disabled={matchDecided}

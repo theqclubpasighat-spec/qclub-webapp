@@ -439,6 +439,7 @@ export async function handleTournamentDrawAndDisplayRoutes({
             break_score: Math.floor(Number(b.breakScore)),
           }));
         if (breakRows.length > 0) {
+          await supabase.from("snooker_completed_breaks").delete().eq("match_id", matchId);
           await supabase.from("snooker_completed_breaks").insert(breakRows);
         }
       }
@@ -486,11 +487,21 @@ export async function handleTournamentDrawAndDisplayRoutes({
       recordedAt: b.recorded_at,
     }));
 
-    const completedBreaks = [
+    const dbMatchIds = new Set(mappedDbBreaks.map((b) => b.matchId).filter(Boolean));
+    const rawCompletedBreaks = [
       ...mappedDbBreaks,
-      ...liveMatches.flatMap((m) => m.completedBreaks || []),
-      ...(tournament?.completedBreaks || []),
+      ...liveMatches
+        .filter((m) => !dbMatchIds.has(m.matchId))
+        .flatMap((m) => m.completedBreaks || []),
+      ...(tournament?.completedBreaks || []).filter((b) => !dbMatchIds.has(b?.matchId)),
     ];
+    const seenBreakKeys = new Set();
+    const completedBreaks = rawCompletedBreaks.filter((b) => {
+      const k = `${b?.matchId || ""}|${b?.frameNumber || ""}|${b?.playerId || ""}|${b?.breakScore || 0}|${b?.recordedAt || ""}`;
+      if (seenBreakKeys.has(k)) return false;
+      seenBreakKeys.add(k);
+      return true;
+    });
     const breakRecords = computeTournamentBreakRecords(completedBreaks);
 
     const tournamentPlayers = activeDraw?.participantSnapshot?.length
@@ -501,17 +512,25 @@ export async function handleTournamentDrawAndDisplayRoutes({
             .filter(Boolean)
         : allPlayers;
 
-    const completedFixtureMatches = (activeDraw?.fixtures || [])
-      .filter((f) => f.status === "completed" && !f.isBye && f.player1Id && f.player2Id)
-      .map((f) => ({
-        status: "completed",
-        player1: { id: f.player1Id, frames: f.score1, totalPoints: 0 },
-        player2: { id: f.player2Id, frames: f.score2, totalPoints: 0 },
-      }));
+    const completedFixtures = (activeDraw?.fixtures || [])
+      .filter((f) => f.status === "completed" && !f.isBye && f.player1Id && f.player2Id);
+    const completedFixtureIds = new Set(completedFixtures.map((f) => f.id));
+    const completedFixtureMatches = completedFixtures.map((f) => ({
+      status: "completed",
+      player1: { id: f.player1Id, frames: f.score1, totalPoints: 0 },
+      player2: { id: f.player2Id, frames: f.score2, totalPoints: 0 },
+    }));
+
+    const unsavedCompletedLiveMatches = liveMatches.filter(
+      (m) =>
+        m.status === "completed" &&
+        !completedFixtureIds.has(m.fixtureId) &&
+        !completedFixtureIds.has(m.matchId)
+    );
 
     const leaderboard = computeAutomaticPlayerStats({
       players: tournamentPlayers,
-      matches: [...completedFixtureMatches, ...liveMatches.filter((m) => m.status === "completed")],
+      matches: [...completedFixtureMatches, ...unsavedCompletedLiveMatches],
       completedBreaks,
     });
 

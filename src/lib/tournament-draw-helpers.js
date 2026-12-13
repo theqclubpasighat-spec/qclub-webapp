@@ -307,6 +307,7 @@ export const SNOOKER_FINAL_ORDER = ["yellow", "green", "brown", "blue", "pink", 
 export function getSnookerRemainingPoints(state) {
   const reds = Math.max(0, Number(state?.redsRemaining ?? 0));
   const phase = state?.phase || "RED";
+  if (phase === "FRAME_OVER") return 0;
   if (phase === "RESPOT_BLACK") return 7;
   if (phase === "FINAL_COLOURS") {
     const idx = Math.max(0, Number(state?.finalColourIndex ?? 0));
@@ -472,12 +473,11 @@ export function applySnookerScoringAction(prevState, action) {
         if (ballKey !== expectedKey) return prevState;
         pts = Number(SNOOKER_BALL_VALUES[ballKey]);
         next.finalColourIndex = finalColourIndex + 1;
-        if (next.finalColourIndex >= SNOOKER_FINAL_ORDER.length) {
-          next.phase = "RESPOT_BLACK";
-        }
       } else if (phase === "RESPOT_BLACK") {
         if (ballKey !== "black") return prevState;
         pts = 7;
+      } else if (phase === "FRAME_OVER") {
+        return prevState;
       }
     }
 
@@ -488,6 +488,11 @@ export function applySnookerScoringAction(prevState, action) {
       score: Number(next[activeKey].score || 0) + pts,
       totalPoints: Number(next[activeKey].totalPoints || 0) + pts,
     };
+    if (ballKey && phase === "FINAL_COLOURS" && next.finalColourIndex >= SNOOKER_FINAL_ORDER.length) {
+      next.phase = Number(next.player1.score) === Number(next.player2.score) ? "RESPOT_BLACK" : "FRAME_OVER";
+    } else if (ballKey && phase === "RESPOT_BLACK") {
+      next.phase = "FRAME_OVER";
+    }
     next.currentBreak = Number(next.currentBreak || 0) + pts;
     next.lastFoul = null;
     next.freeBallActive = false;
@@ -554,15 +559,24 @@ export function applySnookerScoringAction(prevState, action) {
       const redsRemaining = Number(prevState.redsRemaining ?? (prevState.redsTotal || 15));
       next.phase = redsRemaining > 0 ? "RED" : "FINAL_COLOURS";
       if (redsRemaining === 0) next.finalColourIndex = 0;
+    } else if (prevState.phase === "RESPOT_BLACK") {
+      next.phase = "FRAME_OVER";
+      next.activePlayer = beneficiarySlot;
+    } else if (prevState.phase === "FINAL_COLOURS" && Number(prevState.finalColourIndex || 0) === 5) {
+      next.phase =
+        Number(next.player1.score) === Number(next.player2.score) ? "RESPOT_BLACK" : "FRAME_OVER";
     }
-    next.lastFoul = {
-      offenderSlot,
-      beneficiarySlot,
-      penalty,
-      isMiss,
-      playAgain,
-      timestamp: nowIso,
-    };
+    next.lastFoul =
+      next.phase === "FRAME_OVER"
+        ? null
+        : {
+            offenderSlot,
+            beneficiarySlot,
+            penalty,
+            isMiss,
+            playAgain,
+            timestamp: nowIso,
+          };
     next.auditLog = [
       ...(next.auditLog || []),
       {
@@ -601,7 +615,9 @@ export function applySnookerScoringAction(prevState, action) {
     ];
   } else if (action?.type === "TOGGLE_FREE_BALL" || action?.type === "SET_FREE_BALL") {
     const phase = prevState.phase || "RED";
-    if (phase !== "RED" && phase !== "FINAL_COLOURS") return prevState;
+    const canFreeBall =
+      phase === "RED" || (phase === "FINAL_COLOURS" && Number(prevState.finalColourIndex || 0) < 5);
+    if (!canFreeBall) return prevState;
     next.freeBallActive =
       action.active !== undefined ? Boolean(action.active) : !Boolean(prevState.freeBallActive);
   } else if (action?.type === "END_VISIT" || action?.type === "SWITCH_PLAYER" || action?.type === "SELECT_PLAYER") {
