@@ -3869,8 +3869,10 @@ latestDataRef.current = fresh;
 <Route path="/snooker/t2" element={<Suspense fallback={<div style={{padding:40}}>Loading Snooker Scorer…</div>}><SnookerMatchScorerPage tableKey="t2" data={data} admin={admin} staffAdmin={staffAdmin} /></Suspense>} />
 <Route path="/snooker/t1/display" element={<Suspense fallback={<div style={{padding:40}}>Loading Table 1 Scoreboard…</div>}><SnookerTableDisplayPage tableKey="t1" /></Suspense>} />
 <Route path="/snooker/t2/display" element={<Suspense fallback={<div style={{padding:40}}>Loading Table 2 Scoreboard…</div>}><SnookerTableDisplayPage tableKey="t2" /></Suspense>} />
-<Route path="/tournament/display/:tournamentId" element={<Suspense fallback={<div style={{padding:40}}>Loading Tournament Display…</div>}><TournamentLiveDisplayPage /></Suspense>} />
-<Route path="/tournament/overlay/:tournamentId" element={<Suspense fallback={<div style={{padding:40}}>Loading Livestream Overlay…</div>}><TournamentLivestreamOverlay /></Suspense>} />
+<Route path="/tournament/display" element={<Suspense fallback={<div style={{padding:40}}>Loading Tournament Display…</div>}><TournamentLiveDisplayPage data={data} /></Suspense>} />
+<Route path="/tournament/display/:tournamentId" element={<Suspense fallback={<div style={{padding:40}}>Loading Tournament Display…</div>}><TournamentLiveDisplayPage data={data} /></Suspense>} />
+<Route path="/tournament/overlay" element={<Suspense fallback={<div style={{padding:40}}>Loading Livestream Overlay…</div>}><TournamentLivestreamOverlay data={data} /></Suspense>} />
+<Route path="/tournament/overlay/:tournamentId" element={<Suspense fallback={<div style={{padding:40}}>Loading Livestream Overlay…</div>}><TournamentLivestreamOverlay data={data} /></Suspense>} />
         <Route
   path="/review-panel"
   element={

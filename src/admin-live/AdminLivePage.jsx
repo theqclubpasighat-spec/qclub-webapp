@@ -93,6 +93,17 @@ export default function AdminLivePage() {
       {label:"Staff walk-ins",href:"/staff-walkins",note:"Counter walk-in booking/entry"},
       {label:"Shifts, attendance & expenses",href:"/staff-shifts",note:"Staff scheduling, clock-in/out and operational expenses"},
     ]},
+    { title:"Snooker Tournament & Live Displays", description:"Direct one-click links for scorers, tournament TVs, draw ceremony and registration.", items:[
+      {label:"Table 1 Live Scorer",href:"/snooker/t1",note:"Enter live points, fouls, free balls & breaks for Table 1"},
+      {label:"Table 2 Live Scorer",href:"/snooker/t2",note:"Enter live points, fouls, free balls & breaks for Table 2"},
+      {label:"Tournament TV Display (Both Tables)",href:"/tournament/display",note:"Main hall TV: Table 1 & Table 2 live scores, photos, standings & upcoming matches"},
+      {label:"Table 1 TV Display",href:"/snooker/t1/display",note:"Dedicated scoreboard display for Table 1"},
+      {label:"Table 2 TV Display",href:"/snooker/t2/display",note:"Dedicated scoreboard display for Table 2"},
+      {label:"Tournament Draw Operator",href:"/tournament-draw",note:"Run cryptographic Draw of Lots & assign T1/T2 matches"},
+      {label:"Tournament Draw TV Display",href:"/tournament-draw-display",note:"Full-screen TV broadcast for the Draw of Lots ceremony"},
+      {label:"Tournament Registration",href:"/tournament-register",note:"Register players, upload photos & manage tournament entries"},
+      {label:"Livestream Overlay",href:"/tournament/overlay",note:"Clean broadcast overlay for Facebook/YouTube streaming"},
+    ]},
     { title:"Committee / competition", description:"Player review, match records, tournaments and displays.", items:[
       {label:"Review panel",href:"/review-panel",note:"Classification, review history and committee audit"},
       {label:"Match ledger",href:"/match-ledger",note:"Manual match/performance records"},

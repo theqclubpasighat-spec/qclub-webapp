@@ -674,8 +674,9 @@ export function SnookerTableDisplayPage({ tableKey = "t1" }) {
   );
 }
 
-export function TournamentLiveDisplayPage() {
-  const { tournamentId } = useParams();
+export function TournamentLiveDisplayPage({ data } = {}) {
+  const { tournamentId: paramTournamentId } = useParams();
+  const tournamentId = paramTournamentId || data?.tournaments?.[0]?.id || "";
   const [payload, setPayload] = useState(null);
   const [connected, setConnected] = useState(true);
 
@@ -881,8 +882,9 @@ export function TournamentLiveDisplayPage() {
   );
 }
 
-export function TournamentLivestreamOverlay() {
-  const { tournamentId } = useParams();
+export function TournamentLivestreamOverlay({ data } = {}) {
+  const { tournamentId: paramTournamentId } = useParams();
+  const tournamentId = paramTournamentId || data?.tournaments?.[0]?.id || "";
   const [payload, setPayload] = useState(null);
 
   useEffect(() => {
