@@ -8,8 +8,8 @@ import {
 const DEMO_TWIRL_PLAYERS = [
   { id: "demo_kamin", name: "Kamin", photoUrl: "/demo-players/p2.jpg", clubRegion: "Pasighat", seedRank: 1 },
   { id: "demo_george", name: "George", photoUrl: "/demo-players/p4.jpg", clubRegion: "Itanagar", seedRank: 2 },
-  { id: "demo_wilson", name: "Wilson", photoUrl: "/demo-players/p1.jpg", clubRegion: "Pasighat", seedRank: null },
-  { id: "demo_jombo", name: "Jombo", photoUrl: "/demo-players/p3.jpg", clubRegion: "Dibrugarh", seedRank: null },
+  { id: "demo_katem", name: "Katem", photoUrl: "/demo-players/p1.jpg", clubRegion: "Pasighat", seedRank: null },
+  { id: "demo_wilson", name: "Wilson", photoUrl: "/demo-players/p3.jpg", clubRegion: "Dibrugarh", seedRank: null },
 ];
 
 function getAudioContext(ref) {
@@ -24,31 +24,61 @@ function getAudioContext(ref) {
   }
 }
 
-function playTone(audioRef, freq, duration = 0.14, type = "sine", gainVal = 0.08, delay = 0) {
+function playFilteredVoice(audioRef, freq, { duration = 1.4, type = "sine", peakGain = 0.06, attack = 0.08, delay = 0, cutoff = 650 } = {}) {
   try {
     const ctx = getAudioContext(audioRef);
     if (!ctx) return;
     const t = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
     const gain = ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, t);
-    gain.gain.setValueAtTime(gainVal, t);
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(cutoff, t);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.linearRampToValueAtTime(peakGain, t + attack);
     gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
-    osc.connect(gain);
+    osc.connect(filter);
+    filter.connect(gain);
     gain.connect(ctx.destination);
     osc.start(t);
-    osc.stop(t + duration);
+    osc.stop(t + duration + 0.05);
   } catch {
     // Ignore audio errors on restricted TV browsers
   }
 }
 
+function playCinematicSwirlPulse(audioRef, step = 0) {
+  // Deep cinema heartbeat + warm low-filtered string pad
+  const roots = [73.42, 73.42, 87.31, 82.41]; // D2, D2, F2, E2
+  const root = roots[step % roots.length];
+  playFilteredVoice(audioRef, root, { duration: 0.75, type: "sine", peakGain: 0.12, attack: 0.04, cutoff: 260 });
+  playFilteredVoice(audioRef, root * 2, { duration: 1.1, type: "triangle", peakGain: 0.04, attack: 0.18, cutoff: 420 });
+  if (step % 2 === 0) {
+    playFilteredVoice(audioRef, root * 3, { duration: 1.4, type: "sine", peakGain: 0.025, attack: 0.25, cutoff: 700 });
+  }
+}
+
 function playRevealFanfare(audioRef, step = 0) {
-  const base = 392 + (step % 4) * 30;
-  playTone(audioRef, base, 0.18, "triangle", 0.1, 0);
-  playTone(audioRef, base * 1.25, 0.22, "triangle", 0.1, 0.08);
-  playTone(audioRef, base * 1.5, 0.36, "sawtooth", 0.07, 0.16);
+  // Lush warm cinematic chord swell (Dm9 -> Fmaj9 feel)
+  const chords = [
+    [146.83, 220.0, 261.63, 329.63], // Dm9
+    [174.61, 261.63, 329.63, 392.0], // Fmaj9
+    [196.0, 293.66, 349.23, 440.0],  // Gsus4/9
+    [220.0, 277.18, 329.63, 440.0],  // A major warm
+  ];
+  const notes = chords[step % chords.length];
+  notes.forEach((f, idx) => {
+    playFilteredVoice(audioRef, f, {
+      duration: 2.6,
+      type: idx === 0 ? "triangle" : "sine",
+      peakGain: idx === 0 ? 0.08 : 0.045,
+      attack: 0.18,
+      delay: idx * 0.06,
+      cutoff: 1100,
+    });
+  });
 }
 
 function PlayerPortrait({ name, photoUrl, size = 48, border = "2px solid #d9b44a" }) {
@@ -149,6 +179,7 @@ export function TournamentDrawCeremony({
   const [revealedCount, setRevealedCount] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
+  const [ceremonyPhase, setCeremonyPhase] = useState("reveal"); // "swirl" (4s) | "reveal" (6s) => 10s per draw
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [isTheaterMode, setIsTheaterMode] = useState(displayOnly);
   const [statusMsg, setStatusMsg] = useState("");
@@ -339,42 +370,44 @@ export function TournamentDrawCeremony({
 
     animId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(animId);
-  }, [isPlaying, isPaused, isTheaterMode, revealedCount]);
+  }, [isPlaying, isPaused, isTheaterMode, revealedCount, ceremonyPhase]);
 
-  // Dramatic tension background music loop while balls twirl
+  // Cinematic ambient tension pulse while ceremony is running
   useEffect(() => {
     if (!isPlaying || isPaused || !soundEnabled) return;
     let beat = 0;
-    const bassNotes = [110, 110, 130.81, 146.83];
+    playCinematicSwirlPulse(audioRef, beat++);
     const musicTimer = window.setInterval(() => {
-      const freq = bassNotes[beat % bassNotes.length];
-      playTone(audioRef, freq, 0.18, "triangle", 0.06, 0);
-      if (beat % 2 === 1) {
-        playTone(audioRef, freq * 3, 0.06, "sine", 0.03, 0.05);
-      }
-      beat += 1;
-    }, 320);
+      playCinematicSwirlPulse(audioRef, beat++);
+    }, 850);
     return () => window.clearInterval(musicTimer);
   }, [isPlaying, isPaused, soundEnabled]);
 
-  // Auto-advance dramatic reveal timer
+  // 10-second per-draw dramatic pacing: 4s swirling bucket suspense -> 6s giant portrait / VS reveal
   useEffect(() => {
     if (!isPlaying || isPaused || !session?.drawOrder) return;
-    if (revealedCount >= session.drawOrder.length) {
-      setIsPlaying(false);
-      if (soundEnabled) {
-        playTone(audioRef, 523.25, 0.22, "triangle", 0.11, 0);
-        playTone(audioRef, 659.25, 0.25, "triangle", 0.11, 0.1);
-        playTone(audioRef, 783.99, 0.45, "triangle", 0.12, 0.2);
-      }
-      return;
+    if (revealedCount >= session.drawOrder.length && ceremonyPhase === "reveal") {
+      const doneTimer = window.setTimeout(() => {
+        setIsPlaying(false);
+        if (soundEnabled) playRevealFanfare(audioRef, 1);
+      }, 6000);
+      return () => window.clearTimeout(doneTimer);
     }
-    const timer = window.setTimeout(() => {
-      setRevealedCount((c) => c + 1);
-      if (soundEnabled) playRevealFanfare(audioRef, revealedCount);
-    }, 1800);
-    return () => window.clearTimeout(timer);
-  }, [isPlaying, isPaused, revealedCount, session, soundEnabled]);
+
+    if (ceremonyPhase === "swirl") {
+      const revealTimer = window.setTimeout(() => {
+        setRevealedCount((c) => Math.min(session.drawOrder.length, c + 1));
+        setCeremonyPhase("reveal");
+        if (soundEnabled) playRevealFanfare(audioRef, revealedCount);
+      }, 4000);
+      return () => window.clearTimeout(revealTimer);
+    }
+
+    const nextSwirlTimer = window.setTimeout(() => {
+      setCeremonyPhase("swirl");
+    }, 6000);
+    return () => window.clearTimeout(nextSwirlTimer);
+  }, [isPlaying, isPaused, revealedCount, ceremonyPhase, session, soundEnabled]);
 
   function getAuthHeaders() {
     let token = "";
@@ -423,8 +456,8 @@ export function TournamentDrawCeremony({
     const demoOrder = [
       { playerId: "demo_kamin", playerName: "Kamin", photoUrl: "/demo-players/p2.jpg", groupName: "Group A", drawPosition: 1, slotIndex: 1, seedRank: 1 },
       { playerId: "demo_george", playerName: "George", photoUrl: "/demo-players/p4.jpg", groupName: "Group A", drawPosition: 2, slotIndex: 2, seedRank: 2 },
-      { playerId: "demo_wilson", playerName: "Wilson", photoUrl: "/demo-players/p1.jpg", groupName: "Group B", drawPosition: 3, slotIndex: 1, seedRank: null },
-      { playerId: "demo_jombo", playerName: "Jombo", photoUrl: "/demo-players/p3.jpg", groupName: "Group B", drawPosition: 4, slotIndex: 2, seedRank: null },
+      { playerId: "demo_katem", playerName: "Katem", photoUrl: "/demo-players/p1.jpg", groupName: "Group B", drawPosition: 3, slotIndex: 1, seedRank: null },
+      { playerId: "demo_wilson", playerName: "Wilson", photoUrl: "/demo-players/p3.jpg", groupName: "Group B", drawPosition: 4, slotIndex: 2, seedRank: null },
     ];
     setSession({
       id: "demo_twirl_preview",
@@ -438,13 +471,14 @@ export function TournamentDrawCeremony({
       drawOrder: demoOrder,
       fixtures: [
         { groupName: "Group A", roundNumber: 1, matchNumber: 1, player1Id: "demo_kamin", player2Id: "demo_george", isBye: false },
-        { groupName: "Group B", roundNumber: 1, matchNumber: 1, player1Id: "demo_wilson", player2Id: "demo_jombo", isBye: false },
+        { groupName: "Group B", roundNumber: 1, matchNumber: 1, player1Id: "demo_katem", player2Id: "demo_wilson", isBye: false },
       ],
     });
     setRevealedCount(0);
+    setCeremonyPhase("swirl");
     setIsPaused(false);
     setIsPlaying(true);
-    setStatusMsg("DEMO PREVIEW: Dramatic photo-ball twirl & music started!");
+    setStatusMsg("DEMO PREVIEW: 10s-per-draw dramatic ceremony started!");
   }
 
   async function handleExecuteDraw() {
@@ -469,6 +503,7 @@ export function TournamentDrawCeremony({
       if (!res.ok || !payload.ok) throw new Error(payload.error || "Draw execution failed");
       setSession(payload.session);
       setRevealedCount(0);
+      setCeremonyPhase("swirl");
       setIsPaused(false);
       setIsPlaying(true);
       openTheaterFullscreen();
@@ -596,7 +631,14 @@ export function TournamentDrawCeremony({
           </div>
 
           <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", gap: 28, minHeight: 0, padding: "12px 0" }}>
-            {latestClash ? (
+            {ceremonyPhase === "swirl" || !latestRevealed ? (
+              <div style={{ textAlign: "center" }}>
+                <div style={{ fontSize: 20, color: "#f2d16b", fontWeight: 900, letterSpacing: 2, marginBottom: 12 }}>
+                  {isPlaying ? `SWIRLING DRAW BUCKET • CONTENDER #${revealedCount + 1}` : "SWIRLING DRAW BUCKET — STAND BY FOR REVEAL"}
+                </div>
+                <canvas ref={canvasRef} width={460} height={460} style={{ width: "min(60vh, 460px)", height: "min(60vh, 460px)" }} />
+              </div>
+            ) : latestClash ? (
               <div style={{ width: "100%", maxWidth: 1360, display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 24 }}>
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
                   <div style={{ width: "min(28vw, 380px)", height: "min(56vh, 500px)", borderRadius: 20, overflow: "hidden", border: "3px solid #f2d16b", boxShadow: "0 0 42px rgba(242, 209, 107, 0.35)", background: "#081911" }}>
@@ -643,7 +685,7 @@ export function TournamentDrawCeremony({
                   </div>
                 </div>
               </div>
-            ) : latestRevealed ? (
+            ) : (
               <div style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center" }}>
                 <div style={{ fontSize: 14, color: "#f2d16b", fontWeight: 900, letterSpacing: 2, marginBottom: 10 }}>
                   SPOTLIGHT REVEAL • DRAW #{latestRevealed.drawPosition}
@@ -661,13 +703,6 @@ export function TournamentDrawCeremony({
                 <div style={{ color: "#7df0ad", fontWeight: 800, fontSize: 20 }}>
                   {latestRevealed.groupName} • Slot {latestRevealed.slotIndex}
                 </div>
-              </div>
-            ) : (
-              <div style={{ textAlign: "center" }}>
-                <div style={{ fontSize: 20, color: "#f2d16b", fontWeight: 900, letterSpacing: 1.5, marginBottom: 12 }}>
-                  SWIRLING DRAW BUCKET — STAND BY FOR REVEAL
-                </div>
-                <canvas ref={canvasRef} width={440} height={440} style={{ width: "min(58vh, 440px)", height: "min(58vh, 440px)" }} />
               </div>
             )}
           </div>
@@ -687,8 +722,8 @@ export function TournamentDrawCeremony({
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button className="btn" onClick={() => setSoundEnabled((v) => !v)}>{soundEnabled ? "🔊 Music On" : "🔇 Muted"}</button>
                 <button className="btn" onClick={() => setIsPaused((p) => !p)} disabled={!isPlaying}>{isPaused ? "▶️ Resume" : "⏸️ Pause"}</button>
-                <button className="btn" onClick={() => { setRevealedCount((c) => Math.min((session?.drawOrder?.length || 0), c + 1)); if (soundEnabled) playRevealFanfare(audioRef, revealedCount); }} disabled={!session?.drawOrder}>⏭️ Next</button>
-                <button className="btn" onClick={() => { setRevealedCount(0); setIsPaused(false); setIsPlaying(true); }} disabled={!session?.drawOrder}>🔁 Replay</button>
+                <button className="btn" onClick={() => { setCeremonyPhase("reveal"); setRevealedCount((c) => Math.min((session?.drawOrder?.length || 0), c + 1)); if (soundEnabled) playRevealFanfare(audioRef, revealedCount); }} disabled={!session?.drawOrder}>⏭️ Next</button>
+                <button className="btn" onClick={() => { setRevealedCount(0); setCeremonyPhase("swirl"); setIsPaused(false); setIsPlaying(true); }} disabled={!session?.drawOrder}>🔁 Replay</button>
               </div>
             ) : null}
           </div>
