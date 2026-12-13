@@ -239,6 +239,7 @@ export function TournamentDrawCeremony({
   const imageCacheRef = useRef(new Map());
   const audioRef = useRef(null);
   const bgAudioRef = useRef(null);
+  const lastSeenSessionIdRef = useRef(null);
 
   useEffect(() => {
     if (!registeredPlayers.length) return;
@@ -257,10 +258,36 @@ export function TournamentDrawCeremony({
       });
       const payload = await res.json();
       if (payload?.ok && payload.session) {
-        setSession(payload.session);
+        const incoming = payload.session;
+        const isNewSession = lastSeenSessionIdRef.current !== incoming.id;
+        lastSeenSessionIdRef.current = incoming.id;
+        setSession(incoming);
         setIsDemoPreview(false);
+        if (displayOnly && isNewSession) {
+          const ageMs = Date.now() - Date.parse(incoming.createdAt || 0);
+          const isFreshLiveDraw = Number.isFinite(ageMs) && ageMs >= 0 && ageMs < 120000 && incoming.status !== "locked";
+          if (isFreshLiveDraw) {
+            setRevealedCount(0);
+            setCeremonyPhase("intro");
+            setIsPaused(false);
+            setIsPlaying(true);
+            speakBroadcastAnnouncement(
+              `Ladies and gentlemen! Welcome to ${tournament?.name || "The Q Club Snooker Open Championship"} at Pasighat! Let the official draw begin!`,
+              soundEnabled,
+              bgAudioRef.current
+            );
+          } else {
+            setRevealedCount(incoming.drawOrder?.length || 0);
+            setCeremonyPhase("reveal");
+            setIsPlaying(false);
+          }
+        }
+      } else if (payload?.ok && !payload.session) {
+        lastSeenSessionIdRef.current = null;
+        setSession(null);
         if (displayOnly) {
-          setRevealedCount(payload.session.drawOrder?.length || 0);
+          setRevealedCount(0);
+          setIsPlaying(false);
         }
       }
     } catch {
@@ -738,6 +765,21 @@ export function TournamentDrawCeremony({
               <span style={{ padding: "6px 14px", borderRadius: 999, background: "#123522", border: "1px solid #d9b44a", fontWeight: 800, color: "#7df0ad" }}>
                 {remainingBalls.length} IN BUCKET
               </span>
+              {displayOnly ? (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    setSoundEnabled(true);
+                    if (bgAudioRef.current) {
+                      bgAudioRef.current.volume = 0.55;
+                      bgAudioRef.current.play().catch(() => {});
+                    }
+                    speakBroadcastAnnouncement("The Q Club TV Audio is ready!", true, bgAudioRef.current);
+                  }}
+                >
+                  🔊 Enable TV Audio
+                </button>
+              ) : null}
               {!displayOnly ? (
                 <button className="btn" onClick={closeTheaterFullscreen}>✕ Exit Full Screen</button>
               ) : null}
@@ -861,9 +903,17 @@ export function TournamentDrawCeremony({
             </div>
             <h1 style={{ margin: "4px 0 0", fontSize: "clamp(24px, 3vw, 38px)" }}>{tournament?.name || "Tournament Draw"}</h1>
           </div>
-          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <a
+              className="btn secondary"
+              href={`/tournament-draw-display?id=${encodeURIComponent(selectedTournamentId)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              📺 Open TV Display
+            </a>
             <button className="btn primary" onClick={openTheaterFullscreen}>
-              📺 Full-Screen Broadcast
+              🎬 Full-Screen Here
             </button>
             <button className="btn" onClick={() => setSoundEnabled((v) => !v)}>
               {soundEnabled ? "🔊 Music & SFX On" : "🔇 Muted"}
