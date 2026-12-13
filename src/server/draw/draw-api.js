@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createDrawService } from "./draw-service.js";
 import {
+  calculateGroupStandings,
   computeTournamentBreakRecords,
   computeAutomaticPlayerStats,
 } from "../../lib/tournament-draw-helpers.js";
@@ -370,12 +371,85 @@ export async function handleTournamentDrawAndDisplayRoutes({
       }
       return json(res, 200, { ok: true, tournamentId, reset: true });
     }
+
+    if (method === "POST" && action === "complete-fixture") {
+      const auth = await requireAuth(req, res, ["ADMIN", "STAFF"]);
+      if (!auth) return;
+
+      const fixtureId = safeText(req.body?.fixtureId || "", 120);
+      const score1 = Math.max(0, Math.floor(Number(req.body?.score1 || 0)));
+      const score2 = Math.max(0, Math.floor(Number(req.body?.score2 || 0)));
+      const hb1 = Math.max(0, Math.floor(Number(req.body?.highestBreak1 || 0)));
+      const hb2 = Math.max(0, Math.floor(Number(req.body?.highestBreak2 || 0)));
+      const winnerId = safeText(req.body?.winnerId || "", 120) || null;
+      const breaks = Array.isArray(req.body?.completedBreaks) ? req.body.completedBreaks : [];
+
+      if (fixtureId) {
+        const { error: fixErr } = await supabase
+          .from("tournament_draw_fixtures")
+          .update({
+            status: "completed",
+            score1,
+            score2,
+            highest_break1: hb1,
+            highest_break2: hb2,
+            winner_id: winnerId,
+            verified_by: auth.staff_id || auth.role,
+            verified_at: new Date().toISOString(),
+          })
+          .eq("id", fixtureId);
+        if (fixErr) return json(res, 400, { ok: false, error: "FIXTURE_UPDATE_FAILED" });
+      }
+
+      if (breaks.length > 0) {
+        await supabase
+          .from("snooker_tournaments")
+          .upsert({ id: tournamentId, name: safeText(req.body?.tournamentName || tournamentId, 200) }, { onConflict: "id" });
+
+        const matchId = safeText(req.body?.matchId || fixtureId || `match_${Date.now()}`, 120);
+        await supabase.from("snooker_tournament_matches").upsert(
+          {
+            id: matchId,
+            tournament_id: tournamentId,
+            table_key: safeText(req.body?.tableKey || "t1", 20),
+            player1_id: safeText(req.body?.player1Id || "p1", 120),
+            player1_name: safeText(req.body?.player1Name || "Player 1", 160),
+            player2_id: safeText(req.body?.player2Id || "p2", 120),
+            player2_name: safeText(req.body?.player2Name || "Player 2", 160),
+            player1_frames: score1,
+            player2_frames: score2,
+            player1_highest_break: hb1,
+            player2_highest_break: hb2,
+            status: "completed",
+          },
+          { onConflict: "id" }
+        );
+
+        const breakRows = breaks
+          .filter((b) => Number(b?.breakScore || 0) > 0)
+          .map((b) => ({
+            tournament_id: tournamentId,
+            match_id: matchId,
+            table_key: safeText(b.tableKey || req.body?.tableKey || "t1", 20),
+            frame_number: Math.max(1, Math.floor(Number(b.frameNumber || 1))),
+            player_id: safeText(b.playerId || "", 120),
+            player_name: safeText(b.playerName || "Player", 160),
+            break_score: Math.floor(Number(b.breakScore)),
+          }));
+        if (breakRows.length > 0) {
+          await supabase.from("snooker_completed_breaks").insert(breakRows);
+        }
+      }
+
+      return json(res, 200, { ok: true, tournamentId, fixtureId, saved: true });
+    }
   }
 
   if (sub === "display" && method === "GET") {
-    const [{ data: stateRow }, { data: liveRows }] = await Promise.all([
+    const [{ data: stateRow }, { data: liveRows }, { data: dbBreaks }] = await Promise.all([
       supabase.from("qclub_state").select("state,updated_at").eq("key", "main").single(),
       supabase.from("qclub_snooker_match_live").select("table_key,snapshot,revision,updated_at"),
+      supabase.from("snooker_completed_breaks").select("*").eq("tournament_id", tournamentId),
     ]);
 
     const appState = stateRow?.state || {};
@@ -383,11 +457,35 @@ export async function handleTournamentDrawAndDisplayRoutes({
     const allPlayers = (appState.players || []).map(sanitizePublicPlayer);
     const activeDraw = await store.getActiveSession(tournamentId);
 
-    const liveMatches = (liveRows || [])
-      .map((r) => ({ tableKey: r.table_key, revision: r.revision, updatedAt: r.updated_at, ...(r.snapshot || {}) }))
-      .filter((m) => !m.tournamentId || m.tournamentId === tournamentId);
+    const liveByTable = new Map((liveRows || []).map((r) => [String(r.table_key || "").toLowerCase(), r]));
+    const buildTableView = (key) => {
+      const r = liveByTable.get(key);
+      if (!r?.snapshot) return { tableKey: key, status: "standby", snapshot: null };
+      if (r.snapshot.tournamentId && r.snapshot.tournamentId !== tournamentId) {
+        return { tableKey: key, status: "standby", snapshot: null };
+      }
+      return { tableKey: key, revision: r.revision, updatedAt: r.updated_at, ...r.snapshot };
+    };
+
+    const liveTables = {
+      t1: buildTableView("t1"),
+      t2: buildTableView("t2"),
+    };
+    const liveMatches = [liveTables.t1, liveTables.t2].filter((m) => m.player1 && m.player2);
+
+    const mappedDbBreaks = (dbBreaks || []).map((b) => ({
+      matchId: b.match_id,
+      tournamentId: b.tournament_id,
+      tableKey: b.table_key,
+      playerId: b.player_id,
+      playerName: b.player_name,
+      frameNumber: b.frame_number,
+      breakScore: b.break_score,
+      recordedAt: b.recorded_at,
+    }));
 
     const completedBreaks = [
+      ...mappedDbBreaks,
       ...liveMatches.flatMap((m) => m.completedBreaks || []),
       ...(tournament?.completedBreaks || []),
     ];
@@ -401,11 +499,47 @@ export async function handleTournamentDrawAndDisplayRoutes({
             .filter(Boolean)
         : allPlayers;
 
+    const completedFixtureMatches = (activeDraw?.fixtures || [])
+      .filter((f) => f.status === "completed" && !f.isBye && f.player1Id && f.player2Id)
+      .map((f) => ({
+        status: "completed",
+        player1: { id: f.player1Id, frames: f.score1, totalPoints: 0 },
+        player2: { id: f.player2Id, frames: f.score2, totalPoints: 0 },
+      }));
+
     const leaderboard = computeAutomaticPlayerStats({
       players: tournamentPlayers,
-      matches: liveMatches,
+      matches: [...completedFixtureMatches, ...liveMatches.filter((m) => m.status === "completed")],
       completedBreaks,
     });
+
+    const nameById = new Map(tournamentPlayers.map((p) => [p.id, p.name]));
+    const groupStandings = (activeDraw?.groups || []).map((g) => ({
+      groupName: g.name,
+      standings: calculateGroupStandings({
+        members: g.members || [],
+        fixtures: (activeDraw?.fixtures || []).filter((f) => f.groupName === g.name),
+      }),
+    }));
+
+    const upcomingFixtures = (activeDraw?.fixtures || [])
+      .filter((f) => !f.isBye && f.status !== "completed" && f.player1Id && f.player2Id)
+      .slice(0, 12)
+      .map((f) => ({
+        ...f,
+        player1Name: nameById.get(f.player1Id) || f.player1Id,
+        player2Name: nameById.get(f.player2Id) || f.player2Id,
+      }));
+
+    const recentResults = (activeDraw?.fixtures || [])
+      .filter((f) => !f.isBye && f.status === "completed" && f.player1Id && f.player2Id)
+      .slice(-10)
+      .reverse()
+      .map((f) => ({
+        ...f,
+        player1Name: nameById.get(f.player1Id) || f.player1Id,
+        player2Name: nameById.get(f.player2Id) || f.player2Id,
+      }));
 
     const announcements = (appState.announcements || [])
       .filter((a) => a && a.text)
@@ -425,9 +559,13 @@ export async function handleTournamentDrawAndDisplayRoutes({
             status: tournament.status || "live",
           }
         : null,
+      liveTables,
       liveMatches,
       breakRecords,
       leaderboard,
+      groupStandings,
+      upcomingFixtures,
+      recentResults,
       draw: activeDraw
         ? {
             version: activeDraw.version,

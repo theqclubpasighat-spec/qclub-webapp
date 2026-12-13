@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
-  SNOOKER_BALL_VALUES,
   applySnookerScoringAction,
   createInitialSnookerMatchState,
 } from "../lib/tournament-draw-helpers";
@@ -18,10 +17,15 @@ const BALL_BUTTONS = [
 
 export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, staffAdmin = false }) {
   const key = String(tableKey).toLowerCase();
+  const tournaments = data?.tournaments || [];
+  const [selectedTournamentId, setSelectedTournamentId] = useState(tournaments[0]?.id || "");
+  const [drawnFixtures, setDrawnFixtures] = useState([]);
+  const [playerNameMap, setPlayerNameMap] = useState({});
+  const [selectedFixtureId, setSelectedFixtureId] = useState("");
   const [match, setMatch] = useState(() =>
     createInitialSnookerMatchState({
       tableKey: key,
-      tournamentId: data?.tournaments?.[0]?.id || null,
+      tournamentId: tournaments[0]?.id || null,
     })
   );
   const [revision, setRevision] = useState(0);
@@ -43,9 +47,33 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
     }
   }
 
+  async function loadDrawFixtures(tid) {
+    if (!tid) return;
+    try {
+      const res = await fetch(`/api/snooker/v1/tournaments/draw/${encodeURIComponent(tid)}`, { cache: "no-store" });
+      const payload = await res.json();
+      if (payload?.ok && payload.session) {
+        const nameMap = {};
+        for (const p of payload.session.participantSnapshot || []) {
+          nameMap[p.id] = p.name;
+        }
+        setPlayerNameMap(nameMap);
+        setDrawnFixtures((payload.session.fixtures || []).filter((f) => !f.isBye && f.player1Id && f.player2Id));
+      } else {
+        setDrawnFixtures([]);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
   useEffect(() => {
     loadLatest();
   }, [key]);
+
+  useEffect(() => {
+    if (selectedTournamentId) loadDrawFixtures(selectedTournamentId);
+  }, [selectedTournamentId]);
 
   async function publishNext(nextSnapshot) {
     setMatch(nextSnapshot);
@@ -84,6 +112,48 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
     }
   }
 
+  async function saveCompletedMatchToStandings() {
+    const tid = match.tournamentId || selectedTournamentId;
+    if (!tid) return setStatusMsg("Select a tournament first.");
+    let token = "";
+    try {
+      token = sessionStorage.getItem("qclub_admin_access_token_v2") || "";
+    } catch {}
+    const f1 = Number(match.player1?.frames || 0);
+    const f2 = Number(match.player2?.frames || 0);
+    const winnerId = f1 > f2 ? match.player1.id : f2 > f1 ? match.player2.id : null;
+    try {
+      const res = await fetch(`/api/snooker/v1/tournaments/draw/${encodeURIComponent(tid)}/complete-fixture`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: "Bearer " + token } : {}),
+        },
+        body: JSON.stringify({
+          fixtureId: selectedFixtureId || match.matchId,
+          matchId: match.matchId,
+          tableKey: key,
+          player1Id: match.player1.id,
+          player1Name: match.player1.name,
+          player2Id: match.player2.id,
+          player2Name: match.player2.name,
+          score1: f1,
+          score2: f2,
+          highestBreak1: Number(match.player1?.highestBreak || 0),
+          highestBreak2: Number(match.player2?.highestBreak || 0),
+          winnerId,
+          completedBreaks: match.completedBreaks || [],
+        }),
+      });
+      const payload = await res.json();
+      if (!res.ok || !payload.ok) throw new Error(payload.error || "Failed to save result");
+      setStatusMsg("Match result & breaks saved to Group Standings & TV!");
+      loadDrawFixtures(tid);
+    } catch (err) {
+      setStatusMsg(String(err.message || err));
+    }
+  }
+
   if (!admin && !staffAdmin) {
     return (
       <main style={{ minHeight: "100vh", background: "#07120c", color: "#fff", padding: 32 }}>
@@ -101,16 +171,66 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
   return (
     <main style={{ minHeight: "100vh", background: "#07120c", color: "#f7fbf8", padding: 20, fontFamily: "Inter, system-ui, sans-serif" }}>
       <div style={{ maxWidth: 1080, margin: "0 auto" }}>
-        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #294735", paddingBottom: 12 }}>
+        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid #294735", paddingBottom: 12, flexWrap: "wrap", gap: 12 }}>
           <div>
             <div style={{ color: "#d9b44a", fontWeight: 800 }}>SNOOKER SCORER • TABLE {key.toUpperCase()}</div>
             <h1 style={{ margin: 0 }}>Frame {match.currentFrame} (Best of {match.bestOfFrames})</h1>
           </div>
-          <div style={{ textAlign: "right" }}>
-            <div>Revision #{revision}</div>
-            <div style={{ color: "#7df0ad", fontSize: 13 }}>{statusMsg}</div>
+          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            <a className="btn secondary" href={`/snooker/${key}/display`} target="_blank" rel="noopener noreferrer">📺 Table TV</a>
+            <div style={{ textAlign: "right" }}>
+              <div>Revision #{revision}</div>
+              <div style={{ color: "#7df0ad", fontSize: 13 }}>{statusMsg}</div>
+            </div>
           </div>
         </header>
+
+        <section style={{ marginTop: 14, padding: 14, borderRadius: 12, border: "1px solid #294735", background: "#0a1d14", display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+          <select value={selectedTournamentId} onChange={(e) => setSelectedTournamentId(e.target.value)} style={{ padding: 8 }}>
+            {tournaments.map((t) => (
+              <option key={t.id} value={t.id}>{t.name}</option>
+            ))}
+          </select>
+          <select
+            value={selectedFixtureId}
+            onChange={(e) => {
+              const fid = e.target.value;
+              setSelectedFixtureId(fid);
+              const f = drawnFixtures.find((x) => x.id === fid);
+              if (!f) return;
+              const fresh = createInitialSnookerMatchState({
+                matchId: f.id,
+                tournamentId: selectedTournamentId,
+                tableKey: key,
+                bestOfFrames: match.bestOfFrames || 3,
+                player1: { id: f.player1Id, name: playerNameMap[f.player1Id] || f.player1Id },
+                player2: { id: f.player2Id, name: playerNameMap[f.player2Id] || f.player2Id },
+              });
+              publishNext(fresh);
+            }}
+            style={{ flex: "1 1 260px", padding: 8 }}
+          >
+            <option value="">-- Load Drawn Match onto Table {key.toUpperCase()} --</option>
+            {drawnFixtures.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.groupName} • R{f.roundNumber} M{f.matchNumber}: {playerNameMap[f.player1Id] || f.player1Id} vs {playerNameMap[f.player2Id] || f.player2Id} ({f.status})
+              </option>
+            ))}
+          </select>
+          <select
+            value={match.bestOfFrames}
+            onChange={(e) => publishNext({ ...match, bestOfFrames: Number(e.target.value) || 3 })}
+            style={{ padding: 8 }}
+          >
+            <option value={1}>Best of 1</option>
+            <option value={3}>Best of 3</option>
+            <option value={5}>Best of 5</option>
+            <option value={7}>Best of 7</option>
+          </select>
+          <button className="btn primary" onClick={saveCompletedMatchToStandings}>
+            💾 Save Result to Standings
+          </button>
+        </section>
 
         {conflictMsg ? (
           <div style={{ marginTop: 12, padding: 12, borderRadius: 10, background: "#7f1d1d", color: "#fff", fontWeight: 700 }}>
@@ -289,18 +409,20 @@ export function TournamentLiveDisplayPage() {
       }
     }
     load();
-    const timer = window.setInterval(load, 4000);
+    const timer = window.setInterval(load, 3500);
     return () => { stopped = true; window.clearInterval(timer); };
   }, [tournamentId]);
 
   const br = payload?.breakRecords;
+  const t1 = payload?.liveTables?.t1;
+  const t2 = payload?.liveTables?.t2;
 
   return (
     <main style={{ minHeight: "100vh", background: "#050f0a", color: "#f7fbf8", padding: 28, fontFamily: "Inter, system-ui, sans-serif" }}>
-      <div style={{ maxWidth: 1400, margin: "0 auto" }}>
+      <div style={{ maxWidth: 1440, margin: "0 auto" }}>
         <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "2px solid #d9b44a", paddingBottom: 14 }}>
           <div>
-            <div style={{ color: "#d9b44a", fontWeight: 900 }}>{payload?.tournament?.venue || "The Q Club Pasighat"} • TOURNAMENT TV</div>
+            <div style={{ color: "#d9b44a", fontWeight: 900 }}>{payload?.tournament?.venue || "The Q Club Pasighat"} • LIVE 2-TABLE TOURNAMENT TV</div>
             <h1 style={{ margin: 0, fontSize: 36 }}>{payload?.tournament?.name || tournamentId}</h1>
           </div>
           <div style={{ fontWeight: 800, color: connected ? "#7df0ad" : "#ff8c8c" }}>
@@ -308,68 +430,116 @@ export function TournamentLiveDisplayPage() {
           </div>
         </header>
 
+        {/* Dual-Table Live Scoreboard (Table 1 & Table 2) */}
+        <section style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18, marginTop: 20 }}>
+          {[
+            { key: "t1", label: "TABLE 1 • LIBERWIN 12×6", m: t1 },
+            { key: "t2", label: "TABLE 2 • WIRAKA 777 12×6", m: t2 },
+          ].map(({ key, label, m }) => (
+            <div key={key} style={{ padding: 20, borderRadius: 16, border: m?.player1 ? "2px solid #d9b44a" : "1px solid #294735", background: "#0a1d14" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                <span style={{ color: "#d9b44a", fontWeight: 900, fontSize: 13 }}>{label}</span>
+                <span style={{ fontSize: 12, color: m?.player1 ? "#7df0ad" : "#9fb3a6", fontWeight: 800 }}>
+                  {m?.player1 ? `FRAME ${m.currentFrame || 1} • BEST OF ${m.bestOfFrames || 3}` : "STANDBY"}
+                </span>
+              </div>
+              {m?.player1 ? (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 12 }}>
+                  <div style={{ textAlign: "center" }}>
+                    <div style={{ fontSize: 20, fontWeight: 900 }}>{m.player1.name}</div>
+                    <div style={{ fontSize: 52, fontWeight: 950, color: "#f2d16b" }}>{m.player1.score ?? 0}</div>
+                    <div style={{ fontSize: 12, color: "#9fb3a6" }}>Frames: {m.player1.frames ?? 0} • HB: {m.player1.highestBreak ?? 0}</div>
+                  </div>
+                  <div style={{ textAlign: "center" }}>
+                    <div style={{ fontSize: 11, color: "#7df0ad", fontWeight: 800 }}>BREAK</div>
+                    <div style={{ fontSize: 32, fontWeight: 950 }}>{m.currentBreak ?? 0}</div>
+                  </div>
+                  <div style={{ textAlign: "center" }}>
+                    <div style={{ fontSize: 20, fontWeight: 900 }}>{m.player2?.name}</div>
+                    <div style={{ fontSize: 52, fontWeight: 950, color: "#f2d16b" }}>{m.player2?.score ?? 0}</div>
+                    <div style={{ fontSize: 12, color: "#9fb3a6" }}>Frames: {m.player2?.frames ?? 0} • HB: {m.player2?.highestBreak ?? 0}</div>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ padding: "24px 0", textAlign: "center", color: "#9fb3a6" }}>Ready for next match</div>
+              )}
+            </div>
+          ))}
+        </section>
+
         <section style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 20, marginTop: 20 }}>
           <div style={{ padding: 18, borderRadius: 16, border: "1px solid #294735", background: "#0a1d14" }}>
-            <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Live Matches</h2>
-            {(payload?.liveMatches || []).length === 0 ? (
-              <div style={{ color: "#9fb3a6" }}>No active matches currently on tables.</div>
-            ) : (
-              <div style={{ display: "grid", gap: 12 }}>
-                {payload.liveMatches.map((m) => (
-                  <div key={m.tableKey} style={{ padding: 14, borderRadius: 12, border: "1px solid #355943", background: "#0e261a", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <div>
-                      <div style={{ fontSize: 12, color: "#d9b44a", fontWeight: 800 }}>TABLE {String(m.tableKey).toUpperCase()} • FRAME {m.currentFrame || 1}</div>
-                      <div style={{ fontSize: 22, fontWeight: 900 }}>{m.player1?.name} vs {m.player2?.name}</div>
-                    </div>
-                    <div style={{ textAlign: "right" }}>
-                      <div style={{ fontSize: 28, fontWeight: 950 }}>{m.player1?.score ?? 0} - {m.player2?.score ?? 0}</div>
-                      <div style={{ fontSize: 13, color: "#7df0ad" }}>Frames {m.player1?.frames ?? 0}-{m.player2?.frames ?? 0} • Break {m.currentBreak ?? 0}</div>
-                    </div>
+            <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Group Standings & Player Leaderboard</h2>
+            {(payload?.groupStandings || []).length > 0 ? (
+              <div style={{ display: "grid", gap: 16 }}>
+                {payload.groupStandings.map((g) => (
+                  <div key={g.groupName}>
+                    <div style={{ fontWeight: 800, color: "#7df0ad", marginBottom: 6 }}>{g.groupName}</div>
+                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
+                      <thead>
+                        <tr style={{ textAlign: "left", borderBottom: "1px solid #294735", color: "#9fb3a6" }}>
+                          <th>#</th><th>Player</th><th>P</th><th>W</th><th>L</th><th>FW</th><th>FL</th><th>Diff</th><th>Pts</th><th>HB</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {g.standings.map((r) => (
+                          <tr key={r.playerId} style={{ borderBottom: "1px solid #163324" }}>
+                            <td>{r.rank}</td><td><strong>{r.playerName}</strong></td><td>{r.played}</td><td>{r.wins}</td><td>{r.losses}</td><td>{r.framesWon}</td><td>{r.framesLost}</td><td>{r.framesDiff}</td><td><strong>{r.points}</strong></td><td>{r.highestBreak}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 ))}
               </div>
+            ) : (
+              <table style={{ width: "100%", borderCollapse: "collapse" }}>
+                <thead>
+                  <tr style={{ textAlign: "left", borderBottom: "1px solid #294735", color: "#9fb3a6" }}>
+                    <th>#</th><th>Player</th><th>P</th><th>W</th><th>FW</th><th>HB</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(payload?.leaderboard || []).slice(0, 10).map((r) => (
+                    <tr key={r.playerId} style={{ borderBottom: "1px solid #163324" }}>
+                      <td>{r.position}</td><td><strong>{r.playerName}</strong></td><td>{r.matchesPlayed}</td><td>{r.matchesWon}</td><td>{r.framesWon}</td><td>{r.highestBreak}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
           </div>
 
-          <div style={{ padding: 18, borderRadius: 16, border: "2px solid #d9b44a", background: "#12291c" }}>
-            <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Tournament High Breaks</h2>
-            <div style={{ fontSize: 48, fontWeight: 950 }}>{br?.highestScore || 0}</div>
-            <div style={{ color: "#7df0ad", fontWeight: 800 }}>
-              {(br?.highestBreak || []).map((b) => b.playerName).join(" / ") || "No breaks recorded yet"}
+          <div style={{ display: "grid", gap: 16 }}>
+            <div style={{ padding: 18, borderRadius: 16, border: "2px solid #d9b44a", background: "#12291c" }}>
+              <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Tournament High Breaks</h2>
+              <div style={{ fontSize: 48, fontWeight: 950 }}>{br?.highestScore || 0}</div>
+              <div style={{ color: "#7df0ad", fontWeight: 800 }}>
+                {(br?.highestBreak || []).map((b) => b.playerName).join(" / ") || "No breaks recorded yet"}
+              </div>
+              <div style={{ marginTop: 12, fontSize: 14, color: "#c2d4c8" }}>
+                2nd: {br?.secondScore || 0} • 3rd: {br?.thirdScore || 0}
+              </div>
+              <div style={{ marginTop: 6, fontSize: 13, color: "#9fb3a6" }}>
+                50+ Breaks: {br?.total50Plus || 0} • Centuries: {br?.totalCenturies || 0}
+              </div>
             </div>
-            <div style={{ marginTop: 12, fontSize: 14, color: "#c2d4c8" }}>
-              2nd: {br?.secondScore || 0} • 3rd: {br?.thirdScore || 0}
-            </div>
-            <div style={{ marginTop: 6, fontSize: 13, color: "#9fb3a6" }}>
-              50+ Breaks: {br?.total50Plus || 0} • Centuries: {br?.totalCenturies || 0}
-            </div>
-          </div>
-        </section>
 
-        <section style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20, marginTop: 20 }}>
-          <div style={{ padding: 18, borderRadius: 16, border: "1px solid #294735", background: "#0a1d14" }}>
-            <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Player Leaderboard</h2>
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr style={{ textAlign: "left", borderBottom: "1px solid #294735", color: "#9fb3a6" }}>
-                  <th>#</th><th>Player</th><th>P</th><th>W</th><th>FW</th><th>HB</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(payload?.leaderboard || []).slice(0, 10).map((r) => (
-                  <tr key={r.playerId} style={{ borderBottom: "1px solid #163324" }}>
-                    <td>{r.position}</td><td><strong>{r.playerName}</strong></td><td>{r.matchesPlayed}</td><td>{r.matchesWon}</td><td>{r.framesWon}</td><td>{r.highestBreak}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div style={{ padding: 18, borderRadius: 16, border: "1px solid #294735", background: "#0a1d14" }}>
-            <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Announcements & Fixtures</h2>
-            {(payload?.announcements || []).map((a) => (
-              <div key={a.id} style={{ padding: "8px 0", borderBottom: "1px solid #163324" }}>📢 {a.text}</div>
-            ))}
+            <div style={{ padding: 18, borderRadius: 16, border: "1px solid #294735", background: "#0a1d14" }}>
+              <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Upcoming Fixtures</h2>
+              {(payload?.upcomingFixtures || []).length === 0 ? (
+                <div style={{ color: "#9fb3a6" }}>No upcoming scheduled fixtures.</div>
+              ) : (
+                <div style={{ display: "grid", gap: 6, fontSize: 13 }}>
+                  {payload.upcomingFixtures.slice(0, 6).map((f) => (
+                    <div key={f.id} style={{ padding: "6px 8px", borderRadius: 8, background: "#0e261a" }}>
+                      <span style={{ color: "#d9b44a", fontWeight: 800 }}>{f.groupName} R{f.roundNumber}:</span>{" "}
+                      <strong>{f.player1Name} vs {f.player2Name}</strong>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </section>
       </div>
