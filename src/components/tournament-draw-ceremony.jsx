@@ -102,9 +102,12 @@ function fadeAudioVolume(audioEl, targetVol, durationMs = 600) {
   } catch {}
 }
 
-function speakBroadcastAnnouncement(text, enabled = true, audioEl = null) {
+const clientTtsCache = new Map();
+let activeTtsAudioEl = null;
+
+function speakFallbackSpeechSynthesis(text, audioEl = null) {
   try {
-    if (!enabled || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(String(text || ""));
     utter.rate = 1.06;
@@ -121,8 +124,71 @@ function speakBroadcastAnnouncement(text, enabled = true, audioEl = null) {
       if (audioEl && !audioEl.paused) fadeAudioVolume(audioEl, 0.55, 500);
     };
     window.speechSynthesis.speak(utter);
+  } catch {}
+}
+
+async function fetchGeminiTtsUrl(text, voice = "Fenrir") {
+  const clean = String(text || "").trim();
+  if (!clean) return null;
+  const key = `${voice}:${clean}`;
+  if (clientTtsCache.has(key)) return clientTtsCache.get(key);
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch("/api/snooker/v1/tournaments/draw-tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: clean, voice }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob || blob.size < 100) return null;
+    const url = URL.createObjectURL(blob);
+    clientTtsCache.set(key, url);
+    return url;
   } catch {
-    // Ignore speechSynthesis errors on restricted browsers
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function speakBroadcastAnnouncement(text, enabled = true, audioEl = null) {
+  try {
+    if (!enabled || typeof window === "undefined") return;
+    if (activeTtsAudioEl) {
+      try {
+        activeTtsAudioEl.pause();
+        activeTtsAudioEl.currentTime = 0;
+      } catch {}
+      activeTtsAudioEl = null;
+    }
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {}
+
+    const url = await fetchGeminiTtsUrl(text, "Fenrir");
+    if (!url) {
+      speakFallbackSpeechSynthesis(text, audioEl);
+      return;
+    }
+
+    const ttsAudio = new Audio(url);
+    ttsAudio.volume = 1;
+    activeTtsAudioEl = ttsAudio;
+    if (audioEl && !audioEl.paused) fadeAudioVolume(audioEl, 0.18, 220);
+    const restoreBg = () => {
+      if (audioEl && !audioEl.paused) fadeAudioVolume(audioEl, 0.55, 500);
+    };
+    ttsAudio.addEventListener("ended", restoreBg, { once: true });
+    ttsAudio.addEventListener("error", restoreBg, { once: true });
+    await ttsAudio.play().catch(() => {
+      restoreBg();
+      speakFallbackSpeechSynthesis(text, audioEl);
+    });
+  } catch {
+    speakFallbackSpeechSynthesis(text, audioEl);
   }
 }
 
@@ -516,6 +582,11 @@ export function TournamentDrawCeremony({
     }
 
     if (ceremonyPhase === "intro") {
+      // Pre-warm first contender announcement while intro plays
+      const first = session.drawOrder?.[0];
+      if (soundEnabled && first) {
+        fetchGeminiTtsUrl(`Next contender! ${first.groupName}, Slot ${first.slotIndex}: ${first.playerName}!`);
+      }
       const introTimer = window.setTimeout(() => {
         setCeremonyPhase("swirl");
       }, 5000);

@@ -7010,7 +7010,7 @@ export async function handleSnookerV1(req, res, rawPath = "") {
     if (parts[0] === "table-public" && parts[1] === "request-status" && parts[2] && parts[3] === "orders" && parts.length === 4 && method === "POST") return await createPublicTableOrder(req,res,parts[2]);
     if (parts[0] === "match-live" && parts[1] && parts.length === 2 && method === "GET") return await publicSnookerMatchLive(req, res, parts[1]);
     if (parts[0] === "match-live" && parts[1] && parts.length === 2 && method === "POST") return await publishSnookerMatchLive(req, res, parts[1]);
-    if (parts[0] === "tournaments" && (parts[1] === "draw" || parts[1] === "display")) {
+    if (parts[0] === "tournaments" && (parts[1] === "draw" || parts[1] === "display" || parts[1] === "draw-tts")) {
       return await handleTournamentDrawAndDisplayRoutes({
         req,
         res,

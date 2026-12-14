@@ -325,6 +325,105 @@ function createRelationalDrawStore(supabase) {
   };
 }
 
+const TTS_CACHE = new Map();
+const ALLOWED_TTS_VOICES = new Set(["Fenrir", "Puck", "Charon", "Kore"]);
+
+function pcmL16ToWavBuffer(pcmBuffer, sampleRate = 24000, channels = 1, bitsPerSample = 16) {
+  const byteRate = (sampleRate * channels * bitsPerSample) / 8;
+  const blockAlign = (channels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + pcmBuffer.length, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(pcmBuffer.length, 40);
+  return Buffer.concat([header, pcmBuffer]);
+}
+
+async function handleDrawTts({ req, res, json, safeText }) {
+  const apiKey = String(process.env.GEMINI_API_KEY || "").trim();
+  if (!apiKey) return json(res, 503, { ok: false, error: "TTS_NOT_CONFIGURED" });
+
+  const text = safeText(req.body?.text || "", 220).replace(/[\r\n\t]+/g, " ").trim();
+  if (!text) return json(res, 400, { ok: false, error: "TEXT_REQUIRED" });
+
+  const rawVoice = safeText(req.body?.voice || "Fenrir", 32);
+  const voice = ALLOWED_TTS_VOICES.has(rawVoice) ? rawVoice : "Fenrir";
+  const cacheKey = `${voice}:${text}`;
+
+  let wavBuffer = TTS_CACHE.get(cacheKey);
+  if (!wavBuffer) {
+    try {
+      const apiRes = await fetch(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  {
+                    text: `Speak in an energetic, excited, peppy, charismatic live sports championship arena announcer voice with punchy pacing and enthusiasm: "${text}"`,
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
+              },
+            },
+          }),
+        }
+      );
+
+      if (!apiRes.ok) {
+        return json(res, 502, { ok: false, error: "TTS_UPSTREAM_ERROR" });
+      }
+      const data = await apiRes.json();
+      const inline = data?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
+      if (!inline?.data) {
+        return json(res, 502, { ok: false, error: "TTS_EMPTY_AUDIO" });
+      }
+      const rawBuf = Buffer.from(inline.data, "base64");
+      const mime = String(inline.mimeType || "").toLowerCase();
+      if (mime.includes("wav")) {
+        wavBuffer = rawBuf;
+      } else {
+        const rateMatch = mime.match(/rate=(\d+)/);
+        const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
+        wavBuffer = pcmL16ToWavBuffer(rawBuf, sampleRate);
+      }
+
+      if (TTS_CACHE.size >= 40) {
+        const firstKey = TTS_CACHE.keys().next().value;
+        if (firstKey) TTS_CACHE.delete(firstKey);
+      }
+      TTS_CACHE.set(cacheKey, wavBuffer);
+    } catch {
+      return json(res, 502, { ok: false, error: "TTS_REQUEST_FAILED" });
+    }
+  }
+
+  res.statusCode = 200;
+  res.setHeader("Content-Type", "audio/wav");
+  res.setHeader("Cache-Control", "no-store");
+  return res.end(wavBuffer);
+}
+
 export async function handleTournamentDrawAndDisplayRoutes({
   req,
   res,
@@ -336,6 +435,9 @@ export async function handleTournamentDrawAndDisplayRoutes({
   safeText,
 }) {
   const sub = parts[1];
+  if (sub === "draw-tts" && method === "POST") {
+    return await handleDrawTts({ req, res, json, safeText });
+  }
   const tournamentId = safeText(parts[2] || "", 120);
   const action = safeText(parts[3] || "", 40);
 
