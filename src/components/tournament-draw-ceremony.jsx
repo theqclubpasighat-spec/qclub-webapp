@@ -102,29 +102,28 @@ function fadeAudioVolume(audioEl, targetVol, durationMs = 600) {
   } catch {}
 }
 
-const clientTtsCache = new Map();
+const clientTtsCache = new Map([
+  [
+    "Fenrir:Welcome to The Q Club Snooker Open Championship at Pasighat! Let the official draw begin!",
+    "/audio/announcer-welcome.wav",
+  ],
+  [
+    "Fenrir:The official draw is complete! Let the championship begin!",
+    "/audio/announcer-complete.wav",
+  ],
+]);
+const inFlightTtsRequests = new Map();
 let activeTtsAudioEl = null;
 
-function speakFallbackSpeechSynthesis(text, audioEl = null) {
-  try {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(String(text || ""));
-    utter.rate = 1.06;
-    utter.pitch = 1.08;
-    utter.volume = 1;
-    const voices = window.speechSynthesis.getVoices?.() || [];
-    const preferred =
-      voices.find((v) => /Natural|Neural|Google UK English|Google US English/i.test(v.name) && /^en/i.test(v.lang)) ||
-      voices.find((v) => /en-(GB|IN|US)/i.test(v.lang)) ||
-      voices[0];
-    if (preferred) utter.voice = preferred;
-    if (audioEl && !audioEl.paused) fadeAudioVolume(audioEl, 0.2, 250);
-    utter.onend = () => {
-      if (audioEl && !audioEl.paused) fadeAudioVolume(audioEl, 0.55, 500);
-    };
-    window.speechSynthesis.speak(utter);
-  } catch {}
+function buildDrawAnnouncementText(drawOrder, index) {
+  const drawn = drawOrder?.[index];
+  if (!drawn) return "";
+  const sameGroup = drawOrder.slice(0, index + 1).filter((a) => a.groupName === drawn.groupName);
+  if (sameGroup.length >= 2 && sameGroup.length % 2 === 0) {
+    const opp = sameGroup[sameGroup.length - 2];
+    return `Here we go! ${drawn.groupName} blockbuster clash! ${opp.playerName}, versus, ${drawn.playerName}!`;
+  }
+  return `Next contender! ${drawn.groupName}, Slot ${drawn.slotIndex}: ${drawn.playerName}!`;
 }
 
 async function fetchGeminiTtsUrl(text, voice = "Fenrir") {
@@ -132,26 +131,34 @@ async function fetchGeminiTtsUrl(text, voice = "Fenrir") {
   if (!clean) return null;
   const key = `${voice}:${clean}`;
   if (clientTtsCache.has(key)) return clientTtsCache.get(key);
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 8000);
-  try {
-    const res = await fetch("/api/snooker/v1/tournaments/draw-tts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: clean, voice }),
-      signal: controller.signal,
-    });
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    if (!blob || blob.size < 100) return null;
-    const url = URL.createObjectURL(blob);
-    clientTtsCache.set(key, url);
-    return url;
-  } catch {
-    return null;
-  } finally {
-    window.clearTimeout(timer);
-  }
+  if (inFlightTtsRequests.has(key)) return inFlightTtsRequests.get(key);
+
+  const reqPromise = (async () => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 35000);
+    try {
+      const res = await fetch("/api/snooker/v1/tournaments/draw-tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: clean, voice }),
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      if (!blob || blob.size < 100) return null;
+      const url = URL.createObjectURL(blob);
+      clientTtsCache.set(key, url);
+      return url;
+    } catch {
+      return null;
+    } finally {
+      window.clearTimeout(timer);
+      inFlightTtsRequests.delete(key);
+    }
+  })();
+
+  inFlightTtsRequests.set(key, reqPromise);
+  return reqPromise;
 }
 
 async function speakBroadcastAnnouncement(text, enabled = true, audioEl = null) {
@@ -164,15 +171,9 @@ async function speakBroadcastAnnouncement(text, enabled = true, audioEl = null) 
       } catch {}
       activeTtsAudioEl = null;
     }
-    try {
-      window.speechSynthesis?.cancel();
-    } catch {}
 
     const url = await fetchGeminiTtsUrl(text, "Fenrir");
-    if (!url) {
-      speakFallbackSpeechSynthesis(text, audioEl);
-      return;
-    }
+    if (!url) return;
 
     const ttsAudio = new Audio(url);
     ttsAudio.volume = 1;
@@ -183,12 +184,9 @@ async function speakBroadcastAnnouncement(text, enabled = true, audioEl = null) 
     };
     ttsAudio.addEventListener("ended", restoreBg, { once: true });
     ttsAudio.addEventListener("error", restoreBg, { once: true });
-    await ttsAudio.play().catch(() => {
-      restoreBg();
-      speakFallbackSpeechSynthesis(text, audioEl);
-    });
+    await ttsAudio.play().catch(restoreBg);
   } catch {
-    speakFallbackSpeechSynthesis(text, audioEl);
+    // Keep ceremony smooth without falling back to robotic browser TTS
   }
 }
 
@@ -543,6 +541,25 @@ export function TournamentDrawCeremony({
     animId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(animId);
   }, [isPlaying, isPaused, isTheaterMode, revealedCount, ceremonyPhase]);
+
+  // Pre-warm player reveal announcements sequentially in the background so playback is instant
+  useEffect(() => {
+    if (!soundEnabled || !session?.drawOrder?.length) return;
+    let cancelled = false;
+    (async () => {
+      for (let i = 0; i < session.drawOrder.length; i++) {
+        if (cancelled) break;
+        const phrase = buildDrawAnnouncementText(session.drawOrder, i);
+        if (phrase) {
+          await fetchGeminiTtsUrl(phrase, "Fenrir");
+          await new Promise((r) => setTimeout(r, 1200));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [session?.id, soundEnabled]);
 
   // Background music: plays bundled/custom orchestral MP3 with smooth fade-out for short draws & seamless loop for long draws
   useEffect(() => {
