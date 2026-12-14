@@ -130,6 +130,11 @@ const TournamentLogisticsPage = lazyWithReload(() =>
     default: module.TournamentLogisticsPage,
   }))
 );
+const CommentaryControlRoomPage = lazyWithReload(() =>
+  import("./components/commentary-control-room.jsx").then((module) => ({
+    default: module.CommentaryControlRoomPage,
+  }))
+);
 const AdminPanel = lazy(() =>
   import("./components/admin-panel").then((module) => ({
     default: module.AdminPanel,
@@ -3877,6 +3882,7 @@ latestDataRef.current = fresh;
 <Route path="/snooker/t1/display" element={<Suspense fallback={<div style={{padding:40}}>Loading Table 1 Scoreboard…</div>}><SnookerTableDisplayPage tableKey="t1" /></Suspense>} />
 <Route path="/snooker/t2/display" element={<Suspense fallback={<div style={{padding:40}}>Loading Table 2 Scoreboard…</div>}><SnookerTableDisplayPage tableKey="t2" /></Suspense>} />
 <Route path="/tournament-logistics" element={<Suspense fallback={<div style={{padding:40}}>Loading Tournament Logistics…</div>}><TournamentLogisticsPage data={data} /></Suspense>} />
+<Route path="/snooker/commentary" element={<Suspense fallback={<div style={{padding:40}}>Loading AI Commentary Control Room…</div>}><CommentaryControlRoomPage data={data} admin={admin} staffAdmin={staffAdmin} /></Suspense>} />
 <Route path="/tournament/display" element={<Suspense fallback={<div style={{padding:40}}>Loading Tournament Display…</div>}><TournamentLiveDisplayPage data={data} /></Suspense>} />
 <Route path="/tournament/display/:tournamentId" element={<Suspense fallback={<div style={{padding:40}}>Loading Tournament Display…</div>}><TournamentLiveDisplayPage data={data} /></Suspense>} />
 <Route path="/tournament/overlay" element={<Suspense fallback={<div style={{padding:40}}>Loading Livestream Overlay…</div>}><TournamentLivestreamOverlay data={data} /></Suspense>} />

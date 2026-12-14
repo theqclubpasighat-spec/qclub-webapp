@@ -401,6 +401,11 @@ export function applySnookerScoringAction(prevState, action) {
           timestamp: nowIso,
         },
       ],
+      lastEvent: {
+        type: "UNDO_EVENT",
+        actor,
+        timestamp: nowIso,
+      },
       updatedAt: nowIso,
     };
   }
@@ -692,6 +697,37 @@ export function applySnookerScoringAction(prevState, action) {
       },
     ];
   }
+
+  const actionType = String(action?.type || "");
+  const mappedEventType =
+    actionType === "POT"
+      ? "SHOT_POTTED"
+      : actionType === "FOUL" || actionType === "FOUL_PLAY_AGAIN"
+        ? "FOUL_COMMITTED"
+        : actionType === "COMPLETE_FRAME"
+          ? next.status === "completed"
+            ? "MATCH_COMPLETED"
+            : "FRAME_COMPLETED"
+          : actionType === "END_VISIT" || actionType === "SWITCH_PLAYER" || actionType === "SELECT_PLAYER"
+            ? "PLAYER_CHANGE"
+            : actionType === "CORRECTION"
+              ? "CORRECTION_EVENT"
+              : actionType;
+
+  next.lastEvent = {
+    type: mappedEventType,
+    rawAction: actionType,
+    ball: action?.ball ? String(action.ball).toLowerCase() : null,
+    points: action?.points ? Number(action.points) : null,
+    penalty: action?.penalty ? Number(action.penalty) : null,
+    isFreeBall: Boolean(action?.isFreeBall || prevState.freeBallActive),
+    playerSlot: next.activePlayer,
+    currentBreak: Number(next.currentBreak || 0),
+    frameNumber: Number(next.currentFrame || 1),
+    phase: next.phase || "RED",
+    actor,
+    timestamp: nowIso,
+  };
 
   return next;
 }

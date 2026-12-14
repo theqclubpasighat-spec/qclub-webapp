@@ -159,6 +159,20 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
       }
       setRevision(Number(payload.revision || revision + 1));
       setStatusMsg(`Saved rev #${payload.revision}`);
+      if (nextSnapshot?.lastEvent) {
+        fetch("/api/snooker/v1/commentary/process-event", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(token ? { Authorization: "Bearer " + token } : {}),
+          },
+          body: JSON.stringify({
+            tableKey: key,
+            event: nextSnapshot.lastEvent,
+            snapshot: { ...nextSnapshot, tableKey: key },
+          }),
+        }).catch(() => {});
+      }
     } catch {
       setStatusMsg("Network error saving score");
     }
@@ -612,6 +626,81 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
   );
 }
 
+function CommentaryCaptionBanner({ tableKey = null } = {}) {
+  const [caption, setCaption] = useState(null);
+
+  useEffect(() => {
+    let stopped = false;
+    async function load() {
+      try {
+        const res = await fetch("/api/snooker/v1/commentary/state", { cache: "no-store" });
+        const json = await res.json();
+        if (stopped || !json?.ok) return;
+        const s = json.settings || {};
+        if (!s.enabled || s.emergency_mute || !s.captions_enabled) {
+          setCaption(null);
+          return;
+        }
+        const history = Array.isArray(json.history) ? json.history : [];
+        const latest = history.find((item) => {
+          if (!item || item.playback_status === "cancelled" || !item.script_text) return false;
+          if (!tableKey) return true;
+          return !item.table_key || item.table_key === tableKey || item.table_key === "tournament";
+        });
+        setCaption(latest || null);
+      } catch {
+        // Keep last valid caption state on transient network glitch
+      }
+    }
+    load();
+    const timer = window.setInterval(load, 3500);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+  }, [tableKey]);
+
+  if (!caption) return null;
+  const speakerBadge =
+    caption.speaker === "A"
+      ? "Commentator A • Analyst"
+      : caption.speaker === "B"
+        ? "Commentator B • Presenter"
+        : "Commentators A & B";
+  return (
+    <div
+      style={{
+        marginTop: 18,
+        padding: "10px 18px",
+        borderRadius: 12,
+        border: "1px solid #355943",
+        background: "rgba(10, 29, 20, 0.92)",
+        display: "flex",
+        alignItems: "center",
+        gap: 12,
+      }}
+    >
+      <span
+        style={{
+          padding: "4px 10px",
+          borderRadius: 999,
+          background: "#143d27",
+          border: "1px solid #d9b44a",
+          color: "#fde68a",
+          fontSize: 11,
+          fontWeight: 900,
+          whiteSpace: "nowrap",
+        }}
+      >
+        🎙 {speakerBadge}
+      </span>
+      <span style={{ fontSize: 15, color: "#f6f2e8", fontWeight: 600, lineHeight: 1.35 }}>
+        {caption.script_text}
+      </span>
+    </div>
+  );
+}
+
 export function SnookerTableDisplayPage({ tableKey = "t1" }) {
   const key = String(tableKey).toLowerCase();
   const [snapshot, setSnapshot] = useState(null);
@@ -683,6 +772,7 @@ export function SnookerTableDisplayPage({ tableKey = "t1" }) {
             <div style={{ marginTop: 24, textAlign: "center", fontSize: 22, color: "#d9b44a", fontWeight: 800 }}>
               Match Highest Break: {matchHighest}
             </div>
+            <CommentaryCaptionBanner tableKey={key} />
           </section>
         )}
       </div>
@@ -747,6 +837,8 @@ export function TournamentLiveDisplayPage({ data } = {}) {
             {connected ? "● LIVE" : "○ RECONNECTING"}
           </div>
         </header>
+
+        <CommentaryCaptionBanner />
 
         {/* Dual-Table Live Scoreboard (Table 1 & Table 2) */}
         <section style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18, marginTop: 20 }}>
@@ -975,6 +1067,7 @@ export function TournamentLogisticsPage({ data }) {
         { label: "Table 1 TV Display", sub: "Dedicated scoreboard display for Table 1", to: "/snooker/t1/display", badge: "T1 TV" },
         { label: "Table 2 TV Display", sub: "Dedicated scoreboard display for Table 2", to: "/snooker/t2/display", badge: "T2 TV" },
         { label: "Livestream Overlay", sub: "Lower-third broadcast overlay for Facebook / YouTube live", to: overlayHref, badge: "STREAM" },
+        { label: "AI Commentary Control Room", sub: "2 AI commentators (English & Hindi), club/livestream audio & manual callouts", to: "/snooker/commentary", badge: "AI AUDIO" },
       ],
     },
     {
