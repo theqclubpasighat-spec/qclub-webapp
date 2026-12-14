@@ -111,6 +111,22 @@ const clientTtsCache = new Map([
     "Fenrir:The official draw is complete! Let the championship begin!",
     "/audio/announcer-complete.wav",
   ],
+  [
+    "Fenrir:Next contender! Group A, Slot 1: Kamin!",
+    "/audio/announcer-demo-1.wav",
+  ],
+  [
+    "Fenrir:Here we go! Group A blockbuster clash! Kamin, versus, George!",
+    "/audio/announcer-demo-2.wav",
+  ],
+  [
+    "Fenrir:Next contender! Group B, Slot 1: Katem!",
+    "/audio/announcer-demo-3.wav",
+  ],
+  [
+    "Fenrir:Here we go! Group B blockbuster clash! Katem, versus, Wilson!",
+    "/audio/announcer-demo-4.wav",
+  ],
 ]);
 const inFlightTtsRequests = new Map();
 let activeTtsAudioEl = null;
@@ -577,18 +593,18 @@ export function TournamentDrawCeremony({
     return () => window.cancelAnimationFrame(animId);
   }, [isPlaying, isPaused, isTheaterMode, revealedCount, ceremonyPhase]);
 
-  // Pre-warm player reveal announcements sequentially in the background so playback is instant
+  // Pre-warm player reveal announcements (2 at a time) in the background so playback is instant
   useEffect(() => {
     if (!soundEnabled || !session?.drawOrder?.length) return;
     let cancelled = false;
     (async () => {
-      for (let i = 0; i < session.drawOrder.length; i++) {
+      for (let i = 0; i < session.drawOrder.length; i += 2) {
         if (cancelled) break;
-        const phrase = buildDrawAnnouncementText(session.drawOrder, i);
-        if (phrase) {
-          await fetchGeminiTtsUrl(phrase, "Fenrir");
-          await new Promise((r) => setTimeout(r, 1200));
-        }
+        const batch = [
+          buildDrawAnnouncementText(session.drawOrder, i),
+          buildDrawAnnouncementText(session.drawOrder, i + 1),
+        ].filter(Boolean);
+        await Promise.all(batch.map((phrase) => fetchGeminiTtsUrl(phrase, "Fenrir")));
       }
     })();
     return () => {
