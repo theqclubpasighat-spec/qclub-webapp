@@ -44,6 +44,7 @@ export function normalizeParticipants(rawPlayers = []) {
       id,
       name: String(p?.name || "Player").trim(),
       photoUrl: String(p?.photoUrl || p?.photo || "").trim() || null,
+      videoUrl: String(p?.videoUrl || p?.video || "").trim() || null,
       clubRegion: String(p?.clubRegion || p?.city || p?.location || "").trim() || null,
       seedRank: seedNum,
       isSeeded: Boolean(p?.isSeeded || seedNum !== null),

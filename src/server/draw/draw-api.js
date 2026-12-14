@@ -15,6 +15,7 @@ export function sanitizePublicPlayer(player = {}) {
     id: String(player.id || player.playerId || ""),
     name: String(player.name || player.playerName || "Player"),
     photoUrl: player.photoUrl || player.photo || null,
+    videoUrl: player.videoUrl || player.video || null,
     clubRegion: player.clubRegion || null,
     seedRank: player.seedRank ?? null,
     isSeeded: Boolean(player.isSeeded || player.seedRank),

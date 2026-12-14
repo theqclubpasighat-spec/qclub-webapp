@@ -10276,6 +10276,35 @@ function TournamentRegister({ data, admin, commit, startPayment, activeTournamen
                                 }}
                               />
                             </label>
+                            <label
+                              className="btn secondary"
+                              style={{ padding: "4px 10px", fontSize: 12, cursor: "pointer", margin: 0 }}
+                              title="Upload short looping intro video (.mp4 / .webm / .gif) for Draw reveal"
+                            >
+                              {p.videoUrl ? "🎬 Change Video" : "🎬 Video"}
+                              <input
+                                type="file"
+                                accept="video/mp4,video/webm,image/gif,image/webp"
+                                style={{ display: "none" }}
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  if (!file) return;
+                                  try {
+                                    const uploaded = await uploadImageToStorage(file, "players");
+                                    const nextPlayers = (data.players || []).map((pl) =>
+                                      pl.id === p.id
+                                        ? { ...pl, videoUrl: uploaded.url, videoPath: uploaded.path }
+                                        : pl
+                                    );
+                                    commit({ ...data, players: nextPlayers });
+                                  } catch (err) {
+                                    alert(err?.message || "Failed to upload player intro video.");
+                                  } finally {
+                                    e.target.value = "";
+                                  }
+                                }}
+                              />
+                            </label>
                             <button
                               type="button"
                               className="btn secondary"

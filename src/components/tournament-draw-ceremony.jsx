@@ -171,6 +171,36 @@ function PlayerPortrait({ name, photoUrl, size = 48, border = "2px solid #d9b44a
   );
 }
 
+function PlayerMediaFrame({ player, fallbackSize = 64 }) {
+  const videoUrl = player?.videoUrl || null;
+  const photoUrl = player?.photoUrl || null;
+  if (videoUrl) {
+    const isAnimatedImg = /\.(gif|webp)(\?|$)/i.test(videoUrl);
+    if (isAnimatedImg) {
+      return <img src={videoUrl} alt={player?.playerName || "Player"} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center 15%" }} />;
+    }
+    return (
+      <video
+        src={videoUrl}
+        poster={photoUrl || undefined}
+        autoPlay
+        loop
+        muted
+        playsInline
+        style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center 15%" }}
+      />
+    );
+  }
+  if (photoUrl) {
+    return <img src={photoUrl} alt={player?.playerName || "Player"} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center 15%" }} />;
+  }
+  return (
+    <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: fallbackSize, fontWeight: 950, color: "#f2d16b" }}>
+      {player?.playerName || "Player"}
+    </div>
+  );
+}
+
 export function TournamentDrawCeremony({
   data,
   admin = false,
@@ -205,6 +235,7 @@ export function TournamentDrawCeremony({
         id: p.id,
         name: p.name || "Player",
         photoUrl: p.photo || p.photoUrl || null,
+        videoUrl: p.videoUrl || p.video || null,
         clubRegion: p.city || p.clubRegion || null,
         seedRank: p.seedRank || null,
         isSeeded: Boolean(p.isSeeded || p.seedRank),
@@ -504,7 +535,7 @@ export function TournamentDrawCeremony({
             const opp = sameGroup[sameGroup.length - 2];
             speakBroadcastAnnouncement(`Here we go! ${drawn.groupName} blockbuster clash! ${opp.playerName}, versus, ${drawn.playerName}!`, soundEnabled, bgAudioRef.current);
           } else {
-            speakBroadcastAnnouncement(`Next out of the bucket! ${drawn.groupName}, Slot ${drawn.slotIndex}: ${drawn.playerName}!`, soundEnabled, bgAudioRef.current);
+            speakBroadcastAnnouncement(`Next contender! ${drawn.groupName}, Slot ${drawn.slotIndex}: ${drawn.playerName}!`, soundEnabled, bgAudioRef.current);
           }
         }
       }, 4000);
@@ -704,8 +735,15 @@ export function TournamentDrawCeremony({
     URL.revokeObjectURL(url);
   }
 
-  const latestRevealed = session?.drawOrder?.[revealedCount - 1] || null;
-  const revealedAllocations = (session?.drawOrder || []).slice(0, revealedCount);
+  const videoById = useMemo(
+    () => new Map(registeredPlayers.map((p) => [p.id, p.videoUrl || null])),
+    [registeredPlayers]
+  );
+  const enrichMedia = (item) =>
+    item ? { ...item, videoUrl: item.videoUrl || videoById.get(item.playerId) || null } : null;
+
+  const latestRevealed = enrichMedia(session?.drawOrder?.[revealedCount - 1] || null);
+  const revealedAllocations = (session?.drawOrder || []).slice(0, revealedCount).map(enrichMedia);
 
   // Latest head-to-head VS clash in the same group (when at least 2 players are revealed in a group)
   const latestClash = useMemo(() => {
@@ -763,7 +801,7 @@ export function TournamentDrawCeremony({
             </div>
             <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
               <span style={{ padding: "6px 14px", borderRadius: 999, background: "#123522", border: "1px solid #d9b44a", fontWeight: 800, color: "#7df0ad" }}>
-                {remainingBalls.length} IN BUCKET
+                {remainingBalls.length} REMAINING
               </span>
               {displayOnly ? (
                 <button
@@ -799,22 +837,13 @@ export function TournamentDrawCeremony({
               </div>
             ) : ceremonyPhase === "swirl" || !latestRevealed ? (
               <div style={{ textAlign: "center" }}>
-                <div style={{ fontSize: 20, color: "#f2d16b", fontWeight: 900, letterSpacing: 2, marginBottom: 12 }}>
-                  {isPlaying ? `SWIRLING DRAW BUCKET • CONTENDER #${revealedCount + 1}` : "SWIRLING DRAW BUCKET — STAND BY FOR REVEAL"}
-                </div>
-                <canvas ref={canvasRef} width={460} height={460} style={{ width: "min(60vh, 460px)", height: "min(60vh, 460px)" }} />
+                <canvas ref={canvasRef} width={460} height={460} style={{ width: "min(62vh, 480px)", height: "min(62vh, 480px)" }} />
               </div>
             ) : latestClash ? (
               <div style={{ width: "100%", maxWidth: 1360, display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 24 }}>
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
                   <div style={{ width: "min(28vw, 380px)", height: "min(56vh, 500px)", borderRadius: 20, overflow: "hidden", border: "3px solid #f2d16b", boxShadow: "0 0 42px rgba(242, 209, 107, 0.35)", background: "#081911" }}>
-                    {latestClash.p1.photoUrl ? (
-                      <img src={latestClash.p1.photoUrl} alt={latestClash.p1.playerName} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center 15%" }} />
-                    ) : (
-                      <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 72, fontWeight: 950, color: "#f2d16b" }}>
-                        {latestClash.p1.playerName}
-                      </div>
-                    )}
+                    <PlayerMediaFrame player={latestClash.p1} fallbackSize={72} />
                   </div>
                   <div style={{ marginTop: 12, fontSize: "clamp(26px, 3.2vw, 46px)", fontWeight: 950, textShadow: "0 2px 14px #000" }}>
                     {latestClash.p1.playerName}
@@ -835,13 +864,7 @@ export function TournamentDrawCeremony({
 
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
                   <div style={{ width: "min(28vw, 380px)", height: "min(56vh, 500px)", borderRadius: 20, overflow: "hidden", border: "3px solid #f2d16b", boxShadow: "0 0 42px rgba(242, 209, 107, 0.35)", background: "#081911" }}>
-                    {latestClash.p2.photoUrl ? (
-                      <img src={latestClash.p2.photoUrl} alt={latestClash.p2.playerName} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center 15%" }} />
-                    ) : (
-                      <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 72, fontWeight: 950, color: "#f2d16b" }}>
-                        {latestClash.p2.playerName}
-                      </div>
-                    )}
+                    <PlayerMediaFrame player={latestClash.p2} fallbackSize={72} />
                   </div>
                   <div style={{ marginTop: 12, fontSize: "clamp(26px, 3.2vw, 46px)", fontWeight: 950, textShadow: "0 2px 14px #000" }}>
                     {latestClash.p2.playerName}
@@ -857,13 +880,7 @@ export function TournamentDrawCeremony({
                   SPOTLIGHT REVEAL • DRAW #{latestRevealed.drawPosition}
                 </div>
                 <div style={{ width: "min(34vw, 420px)", height: "min(56vh, 500px)", borderRadius: 22, overflow: "hidden", border: "4px solid #f2d16b", boxShadow: "0 0 50px rgba(242, 209, 107, 0.4)", background: "#081911" }}>
-                  {latestRevealed.photoUrl ? (
-                    <img src={latestRevealed.photoUrl} alt={latestRevealed.playerName} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center 15%" }} />
-                  ) : (
-                    <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 64, fontWeight: 950, color: "#f2d16b" }}>
-                      {latestRevealed.playerName}
-                    </div>
-                  )}
+                  <PlayerMediaFrame player={latestRevealed} fallbackSize={64} />
                 </div>
                 <div style={{ marginTop: 14, fontSize: "clamp(30px, 4vw, 54px)", fontWeight: 950 }}>{latestRevealed.playerName}</div>
                 <div style={{ color: "#7df0ad", fontWeight: 800, fontSize: 20 }}>
