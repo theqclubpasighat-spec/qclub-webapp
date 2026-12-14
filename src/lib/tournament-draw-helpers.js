@@ -217,6 +217,7 @@ export function calculateGroupStandings({
   tieBreakOrder = ["points", "framesDiff", "framesWon", "highestBreak"],
   pointsPerWin = 2,
   qualifyCount = 2,
+  resolvedDecisions = {},
 }) {
   const stats = new Map();
   for (const m of members) {
@@ -269,30 +270,48 @@ export function calculateGroupStandings({
     s.framesDiff = s.framesWon - s.framesLost;
   }
 
+  const tieKey = (row) => tieBreakOrder.map((r) => String(row[r] || 0)).join("|");
   const list = Array.from(stats.values());
   list.sort((a, b) => {
     for (const rule of tieBreakOrder) {
       const diff = (b[rule] || 0) - (a[rule] || 0);
       if (diff !== 0) return diff;
     }
+    const decA = resolvedDecisions?.[a.playerId];
+    const decB = resolvedDecisions?.[b.playerId];
+    if (decA !== undefined && decB !== undefined && Number(decA) !== Number(decB)) {
+      return Number(decA) - Number(decB);
+    }
     return a.playerId.localeCompare(b.playerId);
   });
 
-  const tieKey = (row) => tieBreakOrder.map((r) => String(row[r] || 0)).join("|");
   const groupsByKey = new Map();
-  for (const row of list) {
+  list.forEach((row, idx) => {
     const k = tieKey(row);
     if (!groupsByKey.has(k)) groupsByKey.set(k, []);
-    groupsByKey.get(k).push(row.playerId);
-  }
+    groupsByKey.get(k).push({ playerId: row.playerId, idx });
+  });
 
   return list.map((row, idx) => {
-    const tiedIds = groupsByKey.get(tieKey(row)) || [];
-    const unresolvedTie = tiedIds.length > 1;
+    const groupEntries = groupsByKey.get(tieKey(row)) || [];
+    const tiedIds = groupEntries.map((e) => e.playerId);
+    const allResolved =
+      tiedIds.length > 1 &&
+      tiedIds.every((id) => resolvedDecisions?.[id] !== undefined && resolvedDecisions?.[id] !== null);
+    const unresolvedTie = tiedIds.length > 1 && !allResolved;
+    const minIdx = groupEntries[0]?.idx ?? idx;
+    const maxIdx = groupEntries[groupEntries.length - 1]?.idx ?? idx;
+    const crossesCutoff = minIdx < qualifyCount && maxIdx >= qualifyCount;
+
+    let qualificationStatus = idx < qualifyCount ? "QUALIFIED" : "ELIMINATED";
+    if (unresolvedTie && crossesCutoff) {
+      qualificationStatus = "PENDING_RESOLUTION";
+    }
+
     return {
       ...row,
       rank: idx + 1,
-      qualificationStatus: idx < qualifyCount ? "QUALIFIED" : "ELIMINATED",
+      qualificationStatus,
       unresolvedTie,
       tiedWith: unresolvedTie ? tiedIds.filter((id) => id !== row.playerId) : [],
     };

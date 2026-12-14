@@ -208,6 +208,7 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
           fixtureId: resolvedFixtureId,
           matchId: match.matchId || resolvedFixtureId,
           tableKey: key,
+          bestOfFrames: Number(match.bestOfFrames || 3),
           player1Id: match.player1.id,
           player1Name: match.player1.name,
           player2Id: match.player2.id,
@@ -268,11 +269,36 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
           </select>
           <select
             value={selectedFixtureId}
-            onChange={(e) => {
+            onChange={async (e) => {
               const fid = e.target.value;
-              setSelectedFixtureId(fid);
               const f = drawnFixtures.find((x) => x.id === fid);
-              if (!f) return;
+              if (!f) {
+                setSelectedFixtureId("");
+                return;
+              }
+              let token = "";
+              try {
+                token = sessionStorage.getItem("qclub_admin_access_token_v2") || "";
+              } catch {}
+              try {
+                const claimRes = await fetch(`/api/snooker/v1/tournaments/draw/${encodeURIComponent(selectedTournamentId)}/claim-fixture`, {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    ...(token ? { Authorization: "Bearer " + token } : {}),
+                  },
+                  body: JSON.stringify({ fixtureId: f.id, tableKey: key }),
+                });
+                const claimPayload = await claimRes.json();
+                if (!claimRes.ok || !claimPayload.ok) {
+                  setConflictMsg(claimPayload.error || `Cannot claim fixture on ${key.toUpperCase()}`);
+                  return;
+                }
+              } catch {
+                setConflictMsg("Network error claiming fixture");
+                return;
+              }
+              setSelectedFixtureId(fid);
               const fresh = createInitialSnookerMatchState({
                 matchId: f.id,
                 tournamentId: selectedTournamentId,
@@ -283,13 +309,21 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
               });
               fresh.fixtureId = f.id;
               publishNext(fresh);
+              loadDrawFixtures(selectedTournamentId);
             }}
             style={{ flex: "1 1 260px", padding: 8 }}
           >
             <option value="">-- Load Drawn Match onto Table {key.toUpperCase()} --</option>
-            {drawnFixtures.map((f) => (
+            {drawnFixtures
+              .filter((f) => {
+                if (f.id === selectedFixtureId) return true;
+                const tblOk = !f.tableNumber || String(f.tableNumber).toUpperCase() === key.toUpperCase();
+                const claimOk = !f.claimedTable || String(f.claimedTable).toUpperCase() === key.toUpperCase();
+                return tblOk && claimOk && f.status !== "completed";
+              })
+              .map((f) => (
               <option key={f.id} value={f.id}>
-                [{f.tableNumber || "T1"}] {f.groupName} • R{f.roundNumber} M{f.matchNumber}: {playerNameMap[f.player1Id] || f.player1Id} vs {playerNameMap[f.player2Id] || f.player2Id} ({f.status})
+                [{f.tableNumber || key.toUpperCase()}] {f.groupName} • R{f.roundNumber} M{f.matchNumber}: {playerNameMap[f.player1Id] || f.player1Id} vs {playerNameMap[f.player2Id] || f.player2Id} ({f.status})
               </option>
             ))}
           </select>

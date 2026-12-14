@@ -14,7 +14,18 @@ async function boot() {
     return;
   }
   if (window.location.pathname.startsWith("/snooker-match")) {
-    await import("./snooker-match-entry.jsx");
+    const p = window.location.pathname.toLowerCase().replace(/\/+$/, "");
+    const target =
+      p === "/snooker-match/t1/display"
+        ? "/snooker/t1/display"
+        : p === "/snooker-match/t2/display"
+          ? "/snooker/t2/display"
+          : p === "/snooker-match/t1"
+            ? "/snooker/t1"
+            : p === "/snooker-match/t2"
+              ? "/snooker/t2"
+              : "/tournament-logistics";
+    window.location.replace(target + (window.location.search || ""));
     return;
   }
   if (__QCLUB_V2_PREVIEW__ && previewPath) {

@@ -358,6 +358,8 @@ export function verifyDrawResult({
   participantSnapshot,
   config,
   drawOrder,
+  groups = null,
+  fixtures = null,
 }) {
   const recomputed = executeCryptographicDraw({
     tournamentId,
@@ -367,10 +369,35 @@ export function verifyDrawResult({
   });
   const commitmentMatches = recomputed.commitmentHash === commitmentHash;
   const orderMatches = canonicalJson(recomputed.drawOrder) === canonicalJson(drawOrder);
+
+  const normalizeGroups = (list) =>
+    (list || []).map((g) => ({
+      name: g.name,
+      capacity: Number(g.capacity || 0),
+      memberIds: (g.members || []).map((m) => String(m.playerId)),
+    }));
+  const groupsMatches = groups ? canonicalJson(normalizeGroups(recomputed.groups)) === canonicalJson(normalizeGroups(groups)) : true;
+
+  const normalizeFixtures = (list) =>
+    (list || []).map((f) => ({
+      groupName: f.groupName,
+      stage: f.stage,
+      roundNumber: Number(f.roundNumber || 1),
+      matchNumber: Number(f.matchNumber || 1),
+      player1Id: f.player1Id || null,
+      player2Id: f.player2Id || null,
+      isBye: Boolean(f.isBye),
+    }));
+  const fixturesMatches = fixtures
+    ? canonicalJson(normalizeFixtures(recomputed.fixtures)) === canonicalJson(normalizeFixtures(fixtures))
+    : true;
+
   return {
-    verified: commitmentMatches && orderMatches,
+    verified: commitmentMatches && orderMatches && groupsMatches && fixturesMatches,
     commitmentMatches,
     orderMatches,
+    groupsMatches,
+    fixturesMatches,
     recomputedCommitmentHash: recomputed.commitmentHash,
   };
 }

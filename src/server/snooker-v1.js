@@ -6975,6 +6975,34 @@ async function publishSnookerMatchLive(req, res, tableKey) {
       updated_at: latest?.updated_at || null,
     });
   }
+  if (snapshot?.lastEvent && snapshot?.matchId) {
+    try {
+      const evt = snapshot.lastEvent;
+      await supabase.from("snooker_scoring_events").upsert(
+        {
+          match_id: safeText(snapshot.matchId, 120),
+          frame_number: Math.max(1, Number(snapshot.currentFrame || 1)),
+          idempotency_key: `${key}:${safeText(snapshot.matchId, 80)}:rev:${Number(saved.revision)}`,
+          event_type: safeText(evt.type || "SCORE_UPDATE", 60),
+          player_slot: Number(snapshot.activePlayer || 1),
+          points_delta: Number(evt.points ?? evt.penalty ?? 0),
+          previous_value: null,
+          new_value: {
+            ball: evt.ball || null,
+            score1: Number(snapshot.player1?.score || 0),
+            score2: Number(snapshot.player2?.score || 0),
+            currentBreak: Number(snapshot.currentBreak || 0),
+            revision: Number(saved.revision),
+          },
+          reason: evt.reason ? safeText(evt.reason, 200) : null,
+          actor_staff_id: safeText(auth.staff_id || auth.role || "staff", 120),
+        },
+        { onConflict: "idempotency_key", ignoreDuplicates: true }
+      );
+    } catch {
+      // Non-fatal if match row is not yet registered in snooker_tournament_matches
+    }
+  }
   return json(res, 200, {
     ok: true,
     table_key: key,

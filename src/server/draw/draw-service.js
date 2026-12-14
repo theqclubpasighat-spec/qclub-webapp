@@ -62,13 +62,15 @@ export function createDrawService({ store, generateSecret = () => randomBytes(32
       initiatedBy: actor.role,
     });
 
-    await store.appendAudit({
-      tournamentId,
-      drawSessionId: session.id,
-      actorRole: actor.role,
-      action: "DRAW_COMMITTED_AND_EXECUTED",
-      details: { version: nextVersion, commitmentHash },
-    });
+    if (!session?.auditedByRpc) {
+      await store.appendAudit({
+        tournamentId,
+        drawSessionId: session.id,
+        actorRole: actor.role,
+        action: "DRAW_COMMITTED_AND_EXECUTED",
+        details: { version: nextVersion, commitmentHash },
+      });
+    }
 
     return session;
   }
@@ -160,6 +162,8 @@ export function createDrawService({ store, generateSecret = () => randomBytes(32
       participantSnapshot: session.participantSnapshot,
       config: session.config,
       drawOrder: session.drawOrder,
+      groups: session.groups || null,
+      fixtures: session.fixtures || null,
     });
   }
 
