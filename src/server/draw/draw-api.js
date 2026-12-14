@@ -22,6 +22,106 @@ export function sanitizePublicPlayer(player = {}) {
   };
 }
 
+export function validateFixtureCompletionInput(body = {}, actor = {}) {
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const fixtureId = String(body?.fixtureId || "").trim();
+  if (!uuidRe.test(fixtureId)) {
+    return { ok: false, statusCode: 400, error: "VALID_FIXTURE_ID_REQUIRED" };
+  }
+
+  const player1Id = String(body?.player1Id || "").trim();
+  const player2Id = String(body?.player2Id || "").trim();
+  if (!player1Id || !player2Id || player1Id === player2Id) {
+    return { ok: false, statusCode: 400, error: "INVALID_PLAYER_IDS" };
+  }
+
+  const rawScore1 = Number(body?.score1);
+  const rawScore2 = Number(body?.score2);
+  if (!Number.isInteger(rawScore1) || !Number.isInteger(rawScore2) || rawScore1 < 0 || rawScore2 < 0) {
+    return { ok: false, statusCode: 400, error: "INVALID_NEGATIVE_SCORE" };
+  }
+  if (rawScore1 === rawScore2) {
+    return { ok: false, statusCode: 400, error: "TIE_MATCH_SCORE_INVALID" };
+  }
+
+  const winnerId = String(body?.winnerId || "").trim();
+  if (!winnerId || (winnerId !== player1Id && winnerId !== player2Id)) {
+    return { ok: false, statusCode: 400, error: "INVALID_WINNER_ID" };
+  }
+  if ((rawScore1 > rawScore2 && winnerId !== player1Id) || (rawScore2 > rawScore1 && winnerId !== player2Id)) {
+    return { ok: false, statusCode: 400, error: "WINNER_SCORE_MISMATCH" };
+  }
+
+  const hb1 = Number(body?.highestBreak1 ?? 0);
+  const hb2 = Number(body?.highestBreak2 ?? 0);
+  if (
+    !Number.isInteger(hb1) ||
+    !Number.isInteger(hb2) ||
+    hb1 < 0 ||
+    hb2 < 0 ||
+    hb1 > 155 ||
+    hb2 > 155
+  ) {
+    return { ok: false, statusCode: 400, error: "INVALID_HIGHEST_BREAK" };
+  }
+
+  const allowCorrection = Boolean(body?.allowCorrection);
+  const correctionReason = String(body?.correctionReason || "").trim().slice(0, 300);
+  if (allowCorrection) {
+    if (actor?.role !== "ADMIN") {
+      return { ok: false, statusCode: 403, error: "ADMIN_REQUIRED_FOR_CORRECTION" };
+    }
+    if (!correctionReason) {
+      return { ok: false, statusCode: 400, error: "CORRECTION_REASON_REQUIRED" };
+    }
+  }
+
+  const rawBreaks = Array.isArray(body?.completedBreaks) ? body.completedBreaks : [];
+  const completedBreaks = [];
+  for (const b of rawBreaks) {
+    const pid = String(b?.playerId || "").trim();
+    const score = Number(b?.breakScore || 0);
+    const frameNumber = Number(b?.frameNumber || 1);
+    if (pid !== player1Id && pid !== player2Id) {
+      return { ok: false, statusCode: 400, error: "BREAK_PLAYER_MISMATCH" };
+    }
+    if (!Number.isInteger(score) || score <= 0 || score > 155) {
+      return { ok: false, statusCode: 400, error: "INVALID_BREAK_SCORE" };
+    }
+    if (!Number.isInteger(frameNumber) || frameNumber < 1) {
+      return { ok: false, statusCode: 400, error: "INVALID_BREAK_FRAME" };
+    }
+    completedBreaks.push({
+      playerId: pid,
+      playerName: String(b?.playerName || "Player").trim().slice(0, 160),
+      breakScore: score,
+      frameNumber,
+      tableKey: String(b?.tableKey || body?.tableKey || "t1").trim().slice(0, 20),
+    });
+  }
+
+  return {
+    ok: true,
+    value: {
+      fixtureId,
+      matchId: String(body?.matchId || fixtureId).trim().slice(0, 120),
+      tableKey: String(body?.tableKey || "t1").trim().slice(0, 20),
+      player1Id,
+      player1Name: String(body?.player1Name || player1Id).trim().slice(0, 160),
+      player2Id,
+      player2Name: String(body?.player2Name || player2Id).trim().slice(0, 160),
+      score1: rawScore1,
+      score2: rawScore2,
+      highestBreak1: hb1,
+      highestBreak2: hb2,
+      winnerId,
+      completedBreaks,
+      allowCorrection,
+      correctionReason: allowCorrection ? correctionReason : null,
+    },
+  };
+}
+
 function mapSessionRow(row, groups = [], fixtures = []) {
   if (!row) return null;
   return {
@@ -132,74 +232,56 @@ function createRelationalDrawStore(supabase) {
     },
 
     async createSession(sessionData) {
-      const { data: sessionRow, error: sessionErr } = await supabase
+      const { data: sessionId, error: rpcErr } = await supabase.rpc("qclub_create_draw_session", {
+        p_tournament_id: sessionData.tournamentId,
+        p_status: sessionData.status || "drawn",
+        p_draw_mode: sessionData.drawMode,
+        p_config: sessionData.config || {},
+        p_participant_snapshot: sessionData.participantSnapshot || [],
+        p_commitment_hash: sessionData.commitmentHash,
+        p_revealed_secret: sessionData.revealedSecret,
+        p_draw_order: sessionData.drawOrder || [],
+        p_groups: sessionData.groups || [],
+        p_fixtures: sessionData.fixtures || [],
+        p_initiated_by: sessionData.initiatedBy || "ADMIN",
+      });
+      if (rpcErr) throw rpcErr;
+
+      const { data: sessionRow, error: fetchErr } = await supabase
         .from("tournament_draw_sessions")
-        .insert({
-          tournament_id: sessionData.tournamentId,
-          version: sessionData.version,
-          status: sessionData.status,
-          draw_mode: sessionData.drawMode,
-          config: sessionData.config || {},
-          participant_snapshot: sessionData.participantSnapshot || [],
-          commitment_hash: sessionData.commitmentHash,
-          revealed_secret: sessionData.revealedSecret,
-          draw_order: sessionData.drawOrder || [],
-          initiated_by: sessionData.initiatedBy || "ADMIN",
-        })
         .select("*")
+        .eq("id", sessionId)
         .single();
-      if (sessionErr) throw sessionErr;
+      if (fetchErr) throw fetchErr;
+      const { groups, fixtures } = await loadGroupsAndFixtures(sessionRow.id);
+      return mapSessionRow(sessionRow, groups, fixtures);
+    },
 
-      const groupPayload = (sessionData.groups || []).map((g) => ({
-        draw_session_id: sessionRow.id,
-        group_name: g.name,
-        target_capacity: g.capacity,
-        sort_order: g.sortOrder ?? 0,
-      }));
+    async cancelAndRedrawSession({ tournamentId, reason, actorRole, sessionData }) {
+      const { data: sessionId, error: rpcErr } = await supabase.rpc("qclub_cancel_and_redraw", {
+        p_tournament_id: tournamentId,
+        p_reason: reason,
+        p_actor_role: actorRole || "ADMIN",
+        p_status: sessionData.status || "drawn",
+        p_draw_mode: sessionData.drawMode,
+        p_config: sessionData.config || {},
+        p_participant_snapshot: sessionData.participantSnapshot || [],
+        p_commitment_hash: sessionData.commitmentHash,
+        p_revealed_secret: sessionData.revealedSecret,
+        p_draw_order: sessionData.drawOrder || [],
+        p_groups: sessionData.groups || [],
+        p_fixtures: sessionData.fixtures || [],
+      });
+      if (rpcErr) throw rpcErr;
 
-      const { data: insertedGroups, error: groupErr } = await supabase
-        .from("tournament_draw_groups")
-        .insert(groupPayload)
-        .select("*");
-      if (groupErr) throw groupErr;
-
-      const groupIdByName = new Map((insertedGroups || []).map((g) => [g.group_name, g.id]));
-
-      const allocPayload = (sessionData.drawOrder || []).map((a) => ({
-        draw_session_id: sessionRow.id,
-        group_id: groupIdByName.get(a.groupName),
-        player_id: a.playerId,
-        player_name: a.playerName,
-        photo_url: a.photoUrl || null,
-        club_region: a.clubRegion || null,
-        seed_rank: a.seedRank ?? null,
-        draw_position: a.drawPosition,
-        slot_index: a.slotIndex,
-      }));
-      if (allocPayload.length > 0) {
-        const { error: allocErr } = await supabase.from("tournament_draw_allocations").insert(allocPayload);
-        if (allocErr) throw allocErr;
-      }
-
-      const fixturePayload = (sessionData.fixtures || []).map((f) => ({
-        draw_session_id: sessionRow.id,
-        group_id: groupIdByName.get(f.groupName) || null,
-        stage: f.stage,
-        round_number: f.roundNumber,
-        match_number: f.matchNumber,
-        player1_id: f.player1Id || null,
-        player2_id: f.player2Id || null,
-        table_number: f.tableNumber || null,
-        is_bye: Boolean(f.isBye),
-        status: f.status || "scheduled",
-        winner_id: f.winnerId || null,
-      }));
-      if (fixturePayload.length > 0) {
-        const { error: fixErr } = await supabase.from("tournament_draw_fixtures").insert(fixturePayload);
-        if (fixErr) throw fixErr;
-      }
-
-      return mapSessionRow(sessionRow, sessionData.groups || [], sessionData.fixtures || []);
+      const { data: sessionRow, error: fetchErr } = await supabase
+        .from("tournament_draw_sessions")
+        .select("*")
+        .eq("id", sessionId)
+        .single();
+      if (fetchErr) throw fetchErr;
+      const { groups, fixtures } = await loadGroupsAndFixtures(sessionRow.id);
+      return mapSessionRow(sessionRow, groups, fixtures);
     },
 
     async lockSession(sessionId) {
@@ -378,73 +460,54 @@ export async function handleTournamentDrawAndDisplayRoutes({
       const auth = await requireAuth(req, res, ["ADMIN", "STAFF"]);
       if (!auth) return;
 
-      const fixtureId = safeText(req.body?.fixtureId || "", 120);
-      const score1 = Math.max(0, Math.floor(Number(req.body?.score1 || 0)));
-      const score2 = Math.max(0, Math.floor(Number(req.body?.score2 || 0)));
-      const hb1 = Math.max(0, Math.floor(Number(req.body?.highestBreak1 || 0)));
-      const hb2 = Math.max(0, Math.floor(Number(req.body?.highestBreak2 || 0)));
-      const winnerId = safeText(req.body?.winnerId || "", 120) || null;
-      const breaks = Array.isArray(req.body?.completedBreaks) ? req.body.completedBreaks : [];
-
-      if (fixtureId) {
-        const { error: fixErr } = await supabase
-          .from("tournament_draw_fixtures")
-          .update({
-            status: "completed",
-            score1,
-            score2,
-            highest_break1: hb1,
-            highest_break2: hb2,
-            winner_id: winnerId,
-            verified_by: auth.staff_id || auth.role,
-            verified_at: new Date().toISOString(),
-          })
-          .eq("id", fixtureId);
-        if (fixErr) return json(res, 400, { ok: false, error: "FIXTURE_UPDATE_FAILED" });
+      const validation = validateFixtureCompletionInput(req.body, auth);
+      if (!validation.ok) {
+        return json(res, validation.statusCode || 400, { ok: false, error: validation.error });
       }
 
-      if (breaks.length > 0) {
-        await supabase
-          .from("snooker_tournaments")
-          .upsert({ id: tournamentId, name: safeText(req.body?.tournamentName || tournamentId, 200) }, { onConflict: "id" });
+      const v = validation.value;
+      const { data: rpcResult, error: rpcErr } = await supabase.rpc("qclub_complete_tournament_fixture", {
+        p_tournament_id: tournamentId,
+        p_tournament_name: safeText(req.body?.tournamentName || tournamentId, 200),
+        p_fixture_id: v.fixtureId,
+        p_match_id: v.matchId,
+        p_table_key: v.tableKey,
+        p_player1_id: v.player1Id,
+        p_player1_name: v.player1Name,
+        p_player2_id: v.player2Id,
+        p_player2_name: v.player2Name,
+        p_score1: v.score1,
+        p_score2: v.score2,
+        p_highest_break1: v.highestBreak1,
+        p_highest_break2: v.highestBreak2,
+        p_winner_id: v.winnerId,
+        p_completed_breaks: v.completedBreaks,
+        p_actor_id: safeText(auth.staff_id || auth.role || "staff", 120),
+        p_actor_role: safeText(auth.role || "STAFF", 40),
+        p_allow_correction: v.allowCorrection,
+        p_correction_reason: v.correctionReason,
+      });
 
-        const matchId = safeText(req.body?.matchId || fixtureId || `match_${Date.now()}`, 120);
-        await supabase.from("snooker_tournament_matches").upsert(
-          {
-            id: matchId,
-            tournament_id: tournamentId,
-            table_key: safeText(req.body?.tableKey || "t1", 20),
-            player1_id: safeText(req.body?.player1Id || "p1", 120),
-            player1_name: safeText(req.body?.player1Name || "Player 1", 160),
-            player2_id: safeText(req.body?.player2Id || "p2", 120),
-            player2_name: safeText(req.body?.player2Name || "Player 2", 160),
-            player1_frames: score1,
-            player2_frames: score2,
-            player1_highest_break: hb1,
-            player2_highest_break: hb2,
-            status: "completed",
-          },
-          { onConflict: "id" }
-        );
-
-        const breakRows = breaks
-          .filter((b) => Number(b?.breakScore || 0) > 0)
-          .map((b) => ({
-            tournament_id: tournamentId,
-            match_id: matchId,
-            table_key: safeText(b.tableKey || req.body?.tableKey || "t1", 20),
-            frame_number: Math.max(1, Math.floor(Number(b.frameNumber || 1))),
-            player_id: safeText(b.playerId || "", 120),
-            player_name: safeText(b.playerName || "Player", 160),
-            break_score: Math.floor(Number(b.breakScore)),
-          }));
-        if (breakRows.length > 0) {
-          await supabase.from("snooker_completed_breaks").delete().eq("match_id", matchId);
-          await supabase.from("snooker_completed_breaks").insert(breakRows);
-        }
+      if (rpcErr) {
+        const msg = String(rpcErr.message || "");
+        const conflictCodes = ["FIXTURE_ALREADY_COMPLETED", "DRAW_SESSION_NOT_ACTIVE"];
+        const forbiddenCodes = ["ADMIN_REQUIRED_FOR_CORRECTION"];
+        const status = conflictCodes.some((c) => msg.includes(c))
+          ? 409
+          : forbiddenCodes.some((c) => msg.includes(c))
+            ? 403
+            : 400;
+        return json(res, status, { ok: false, error: msg || "FIXTURE_COMPLETION_FAILED" });
       }
 
-      return json(res, 200, { ok: true, tournamentId, fixtureId, saved: true });
+      return json(res, 200, {
+        ok: true,
+        tournamentId,
+        fixtureId: v.fixtureId,
+        matchId: rpcResult?.matchId || v.matchId,
+        idempotent: Boolean(rpcResult?.idempotent),
+        saved: true,
+      });
     }
   }
 

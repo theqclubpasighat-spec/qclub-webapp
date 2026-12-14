@@ -100,6 +100,40 @@ export function createDrawService({ store, generateSecret = () => randomBytes(32
     }
 
     const active = await store.getActiveSession(tournamentId);
+    if (typeof store.cancelAndRedrawSession === "function") {
+      const secretHex = generateSecret();
+      const normalized = normalizeParticipants(participants);
+      const { commitmentHash } = computeDrawCommitment({
+        secretHex,
+        participantSnapshot: normalized,
+        config,
+      });
+      const result = executeCryptographicDraw({
+        tournamentId,
+        secretHex,
+        participants: normalized,
+        config,
+      });
+      return store.cancelAndRedrawSession({
+        tournamentId,
+        reason: cleanReason,
+        actorRole: actor.role,
+        sessionData: {
+          tournamentId,
+          status: "drawn",
+          drawMode: result.drawMode,
+          config,
+          participantSnapshot: result.participantSnapshot,
+          commitmentHash,
+          revealedSecret: secretHex,
+          drawOrder: result.drawOrder,
+          groups: result.groups,
+          fixtures: result.fixtures,
+          initiatedBy: actor.role,
+        },
+      });
+    }
+
     if (active) {
       await store.cancelSession(active.id, {
         reason: cleanReason,

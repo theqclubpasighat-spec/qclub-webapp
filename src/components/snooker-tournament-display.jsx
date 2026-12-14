@@ -84,7 +84,13 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
       const res = await fetch(`/api/snooker/v1/match-live/${encodeURIComponent(key)}`, { cache: "no-store" });
       const payload = await res.json();
       if (payload?.ok) {
-        if (payload.snapshot) setMatch(payload.snapshot);
+        if (payload.snapshot) {
+          setMatch(payload.snapshot);
+          const fid = payload.snapshot.fixtureId || payload.snapshot.matchId || "";
+          if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(fid))) {
+            setSelectedFixtureId(String(fid));
+          }
+        }
         setRevision(Number(payload.revision || 0));
         setConflictMsg("");
       }
@@ -161,6 +167,15 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
   async function saveCompletedMatchToStandings() {
     const tid = match.tournamentId || selectedTournamentId;
     if (!tid) return setStatusMsg("Select a tournament first.");
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const resolvedFixtureId =
+      (uuidRe.test(String(selectedFixtureId || "")) && selectedFixtureId) ||
+      (uuidRe.test(String(match.fixtureId || "")) && match.fixtureId) ||
+      (uuidRe.test(String(match.matchId || "")) && match.matchId) ||
+      "";
+    if (!resolvedFixtureId) {
+      return setStatusMsg("Select a drawn fixture from the dropdown first before saving to Tournament Standings.");
+    }
     let token = "";
     try {
       token = sessionStorage.getItem("qclub_admin_access_token_v2") || "";
@@ -176,8 +191,8 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
           ...(token ? { Authorization: "Bearer " + token } : {}),
         },
         body: JSON.stringify({
-          fixtureId: selectedFixtureId || match.matchId,
-          matchId: match.matchId,
+          fixtureId: resolvedFixtureId,
+          matchId: match.matchId || resolvedFixtureId,
           tableKey: key,
           player1Id: match.player1.id,
           player1Name: match.player1.name,
@@ -252,6 +267,7 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
                 player1: { id: f.player1Id, name: playerNameMap[f.player1Id] || f.player1Id },
                 player2: { id: f.player2Id, name: playerNameMap[f.player2Id] || f.player2Id },
               });
+              fresh.fixtureId = f.id;
               publishNext(fresh);
             }}
             style={{ flex: "1 1 260px", padding: 8 }}
