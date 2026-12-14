@@ -731,26 +731,41 @@ export function TournamentDrawCeremony({
     setErrorMsg("");
     setIsDemoPreview(true);
     openTheaterFullscreen();
-    const demoOrder = [
-      { playerId: "demo_kamin", playerName: "Kamin", photoUrl: "/demo-players/p2.jpg", groupName: "Group A", drawPosition: 1, slotIndex: 1, seedRank: 1 },
-      { playerId: "demo_george", playerName: "George", photoUrl: "/demo-players/p4.jpg", groupName: "Group A", drawPosition: 2, slotIndex: 2, seedRank: 2 },
-      { playerId: "demo_katem", playerName: "Katem", photoUrl: "/demo-players/p1.jpg", groupName: "Group B", drawPosition: 3, slotIndex: 1, seedRank: null },
-      { playerId: "demo_wilson", playerName: "Wilson", photoUrl: "/demo-players/p3.jpg", groupName: "Group B", drawPosition: 4, slotIndex: 2, seedRank: null },
-    ];
+    const useRegistered = registeredPlayers.length >= 2;
+    const sourcePlayers = useRegistered ? registeredPlayers : DEMO_TWIRL_PLAYERS;
+    const half = Math.ceil(sourcePlayers.length / 2);
+    const demoOrder = sourcePlayers.map((p, idx) => {
+      const inGroupA = idx < half;
+      return {
+        playerId: p.id,
+        playerName: p.name,
+        photoUrl: p.photoUrl || null,
+        groupName: inGroupA ? "Group A" : "Group B",
+        drawPosition: idx + 1,
+        slotIndex: inGroupA ? idx + 1 : idx - half + 1,
+        seedRank: p.seedRank || null,
+      };
+    });
+    const groupA = demoOrder.filter((p) => p.groupName === "Group A");
+    const groupB = demoOrder.filter((p) => p.groupName === "Group B");
+    const demoFixtures = [];
+    if (groupA.length >= 2) {
+      demoFixtures.push({ groupName: "Group A", roundNumber: 1, matchNumber: 1, player1Id: groupA[0].playerId, player2Id: groupA[1].playerId, isBye: false });
+    }
+    if (groupB.length >= 2) {
+      demoFixtures.push({ groupName: "Group B", roundNumber: 1, matchNumber: 1, player1Id: groupB[0].playerId, player2Id: groupB[1].playerId, isBye: false });
+    }
     setSession({
       id: "demo_twirl_preview",
       version: 1,
       status: "demo_preview",
       drawMode: "random",
       groups: [
-        { name: "Group A", capacity: 2, sortOrder: 1 },
-        { name: "Group B", capacity: 2, sortOrder: 2 },
+        { name: "Group A", capacity: groupA.length, sortOrder: 1 },
+        ...(groupB.length > 0 ? [{ name: "Group B", capacity: groupB.length, sortOrder: 2 }] : []),
       ],
       drawOrder: demoOrder,
-      fixtures: [
-        { groupName: "Group A", roundNumber: 1, matchNumber: 1, player1Id: "demo_kamin", player2Id: "demo_george", isBye: false },
-        { groupName: "Group B", roundNumber: 1, matchNumber: 1, player1Id: "demo_katem", player2Id: "demo_wilson", isBye: false },
-      ],
+      fixtures: demoFixtures,
     });
     setRevealedCount(0);
     setCeremonyPhase("intro");
