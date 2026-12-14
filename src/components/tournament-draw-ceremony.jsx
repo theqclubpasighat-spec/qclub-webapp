@@ -161,30 +161,47 @@ async function fetchGeminiTtsUrl(text, voice = "Fenrir") {
   return reqPromise;
 }
 
-async function speakBroadcastAnnouncement(text, enabled = true, audioEl = null) {
+function speakBroadcastAnnouncement(text, enabled = true, audioEl = null, ttsEl = null) {
   try {
     if (!enabled || typeof window === "undefined") return;
-    if (activeTtsAudioEl) {
+    const clean = String(text || "").trim();
+    if (!clean) return;
+    const cacheKey = `Fenrir:${clean}`;
+
+    const playUrl = (url) => {
+      if (!url) return;
+      const el = ttsEl || activeTtsAudioEl || new Audio();
+      if (activeTtsAudioEl && activeTtsAudioEl !== el) {
+        try {
+          activeTtsAudioEl.pause();
+          activeTtsAudioEl.currentTime = 0;
+        } catch {}
+      }
+      activeTtsAudioEl = el;
       try {
-        activeTtsAudioEl.pause();
-        activeTtsAudioEl.currentTime = 0;
+        el.pause();
       } catch {}
-      activeTtsAudioEl = null;
+      el.src = url;
+      el.volume = 1;
+      el.muted = false;
+      if (audioEl && !audioEl.paused) fadeAudioVolume(audioEl, 0.18, 220);
+      const restoreBg = () => {
+        if (audioEl && !audioEl.paused) fadeAudioVolume(audioEl, 0.55, 500);
+      };
+      el.onended = restoreBg;
+      el.onerror = restoreBg;
+      el.play().catch(restoreBg);
+    };
+
+    // Play synchronously inside user gesture if already cached (critical for iOS Safari / mobile!)
+    if (clientTtsCache.has(cacheKey)) {
+      playUrl(clientTtsCache.get(cacheKey));
+      return;
     }
 
-    const url = await fetchGeminiTtsUrl(text, "Fenrir");
-    if (!url) return;
-
-    const ttsAudio = new Audio(url);
-    ttsAudio.volume = 1;
-    activeTtsAudioEl = ttsAudio;
-    if (audioEl && !audioEl.paused) fadeAudioVolume(audioEl, 0.18, 220);
-    const restoreBg = () => {
-      if (audioEl && !audioEl.paused) fadeAudioVolume(audioEl, 0.55, 500);
-    };
-    ttsAudio.addEventListener("ended", restoreBg, { once: true });
-    ttsAudio.addEventListener("error", restoreBg, { once: true });
-    await ttsAudio.play().catch(restoreBg);
+    fetchGeminiTtsUrl(clean, "Fenrir").then((url) => {
+      if (url) playUrl(url);
+    });
   } catch {
     // Keep ceremony smooth without falling back to robotic browser TTS
   }
@@ -334,7 +351,24 @@ export function TournamentDrawCeremony({
   const imageCacheRef = useRef(new Map());
   const audioRef = useRef(null);
   const bgAudioRef = useRef(null);
+  const ttsAudioRef = useRef(null);
   const lastSeenSessionIdRef = useRef(null);
+
+  function unlockTtsAudio() {
+    const el = ttsAudioRef.current;
+    if (!el) return;
+    try {
+      el.muted = true;
+      el.src = "/audio/announcer-welcome.wav";
+      el.play().then(() => {
+        el.pause();
+        el.currentTime = 0;
+        el.muted = false;
+      }).catch(() => {
+        el.muted = false;
+      });
+    } catch {}
+  }
 
   useEffect(() => {
     if (!registeredPlayers.length) return;
@@ -367,9 +401,10 @@ export function TournamentDrawCeremony({
             setIsPaused(false);
             setIsPlaying(true);
             speakBroadcastAnnouncement(
-              `Ladies and gentlemen! Welcome to ${tournament?.name || "The Q Club Snooker Open Championship"} at Pasighat! Let the official draw begin!`,
+              "Welcome to The Q Club Snooker Open Championship at Pasighat! Let the official draw begin!",
               soundEnabled,
-              bgAudioRef.current
+              bgAudioRef.current,
+              ttsAudioRef.current
             );
           } else {
             setRevealedCount(incoming.drawOrder?.length || 0);
@@ -593,7 +628,7 @@ export function TournamentDrawCeremony({
       const doneTimer = window.setTimeout(() => {
         setIsPlaying(false);
         if (soundEnabled) playRevealFanfare(audioRef, 1);
-        speakBroadcastAnnouncement("What a lineup! The official draw is complete! Let the championship begin!", soundEnabled, bgAudioRef.current);
+        speakBroadcastAnnouncement("The official draw is complete! Let the championship begin!", soundEnabled, bgAudioRef.current, ttsAudioRef.current);
       }, 6000);
       return () => window.clearTimeout(doneTimer);
     }
@@ -621,9 +656,9 @@ export function TournamentDrawCeremony({
           const sameGroup = session.drawOrder.slice(0, nextIdx).filter((a) => a.groupName === drawn.groupName);
           if (sameGroup.length >= 2 && sameGroup.length % 2 === 0) {
             const opp = sameGroup[sameGroup.length - 2];
-            speakBroadcastAnnouncement(`Here we go! ${drawn.groupName} blockbuster clash! ${opp.playerName}, versus, ${drawn.playerName}!`, soundEnabled, bgAudioRef.current);
+            speakBroadcastAnnouncement(`Here we go! ${drawn.groupName} blockbuster clash! ${opp.playerName}, versus, ${drawn.playerName}!`, soundEnabled, bgAudioRef.current, ttsAudioRef.current);
           } else {
-            speakBroadcastAnnouncement(`Next contender! ${drawn.groupName}, Slot ${drawn.slotIndex}: ${drawn.playerName}!`, soundEnabled, bgAudioRef.current);
+            speakBroadcastAnnouncement(`Next contender! ${drawn.groupName}, Slot ${drawn.slotIndex}: ${drawn.playerName}!`, soundEnabled, bgAudioRef.current, ttsAudioRef.current);
           }
         }
       }, 4000);
@@ -710,9 +745,10 @@ export function TournamentDrawCeremony({
       bgAudioRef.current.play().catch(() => {});
     }
     speakBroadcastAnnouncement(
-      `Ladies and gentlemen! Welcome to The Q Club Snooker Open Championship at Pasighat! Let the official draw begin!`,
+      "Welcome to The Q Club Snooker Open Championship at Pasighat! Let the official draw begin!",
       soundEnabled,
-      bgAudioRef.current
+      bgAudioRef.current,
+      ttsAudioRef.current
     );
     setStatusMsg("DEMO PREVIEW: Opening announcement + 10s-per-draw dramatic ceremony started!");
   }
@@ -721,6 +757,7 @@ export function TournamentDrawCeremony({
     setErrorMsg("");
     setIsDemoPreview(false);
     setStatusMsg("Generating cryptographically verified draw on server...");
+    if (soundEnabled) unlockTtsAudio();
     try {
       const res = await fetch(`/api/snooker/v1/tournaments/draw/${encodeURIComponent(selectedTournamentId)}/execute`, {
         method: "POST",
@@ -748,9 +785,10 @@ export function TournamentDrawCeremony({
         bgAudioRef.current.play().catch(() => {});
       }
       speakBroadcastAnnouncement(
-        `Ladies and gentlemen! Welcome to ${tournament?.name || "The Q Club Snooker Open Championship"} at Pasighat! Let the official draw begin!`,
+        "Welcome to The Q Club Snooker Open Championship at Pasighat! Let the official draw begin!",
         soundEnabled,
-        bgAudioRef.current
+        bgAudioRef.current,
+        ttsAudioRef.current
       );
       setStatusMsg("Draw committed and saved. Ceremony reveal started!");
     } catch (err) {
@@ -850,6 +888,7 @@ export function TournamentDrawCeremony({
 
   return (
     <main style={{ minHeight: "100vh", background: "radial-gradient(circle at top, #0d2a1b 0%, #050f0a 70%)", color: "#f7fbf8", padding: "24px", fontFamily: "Inter, system-ui, sans-serif" }}>
+      <audio ref={ttsAudioRef} preload="auto" playsInline style={{ display: "none" }} />
       {customMusicUrl ? (
         <audio
           ref={bgAudioRef}
@@ -900,7 +939,7 @@ export function TournamentDrawCeremony({
                       bgAudioRef.current.volume = 0.55;
                       bgAudioRef.current.play().catch(() => {});
                     }
-                    speakBroadcastAnnouncement("The Q Club TV Audio is ready!", true, bgAudioRef.current);
+                    speakBroadcastAnnouncement("Welcome to The Q Club Snooker Open Championship at Pasighat! Let the official draw begin!", true, bgAudioRef.current, ttsAudioRef.current);
                   }}
                 >
                   🔊 Enable TV Audio
