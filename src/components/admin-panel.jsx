@@ -336,8 +336,6 @@ async function sendMsg91WhatsappMessage(draft, settings = {}) {
   const templateName = String(draft?.templateName || "").trim();
   const phone = normalizeWhatsappNumber(draft?.phone || "");
 
-  if (!authKey) return { ok: false, error: "Missing MSG91 auth key." };
-  if (!senderNumber) return { ok: false, error: "Missing MSG91 sender number." };
   if (!templateName) return { ok: false, error: "Missing MSG91 template name." };
   if (!phone) return { ok: false, error: "Missing recipient phone number." };
 
@@ -346,8 +344,6 @@ async function sendMsg91WhatsappMessage(draft, settings = {}) {
       method: "POST",
       headers: buildWhatsappAuthHeaders(),
       body: JSON.stringify({
-        authKey,
-        senderNumber,
         senderLabel,
         phone,
         templateName,
@@ -2016,8 +2012,6 @@ window.location.reload();
       method: "POST",
       headers: buildWhatsappAuthHeaders(),
       body: JSON.stringify({
-        authKey: settings.authKey,
-        senderNumber: settings.senderNumber,
         senderLabel: settings.senderLabel,
         phone: normalizeWhatsappNumber(app.phone),
         templateName,

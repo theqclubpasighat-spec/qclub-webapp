@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
-import handler, { verifyWhatsappCallerGameToken } from "../api/whatsapp-send.js";
+import handler, { normalizePhone, verifyWhatsappCallerGameToken } from "../api/whatsapp-send.js";
 
 function makeRes() {
   const headers = {};
@@ -69,4 +69,16 @@ test("All browser callers send buildWhatsappAuthHeaders()", () => {
       assert.match(m[0], /buildWhatsappAuthHeaders\(\)/, `missing auth headers in ${rel}`);
     }
   }
+});
+
+test("normalizePhone handles 10-digit and 0-prefixed 11-digit Indian numbers", () => {
+  assert.equal(normalizePhone("9876543210"), "919876543210");
+  assert.equal(normalizePhone("09876543210"), "919876543210");
+  assert.equal(normalizePhone("+91 98765-43210"), "919876543210");
+});
+
+test("admin-panel does not block WhatsApp sends on client-side authKey or send authKey in body", () => {
+  const src = readFileSync(new URL("../src/components/admin-panel.jsx", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /Missing MSG91 auth key/);
+  assert.doesNotMatch(src, /fetch\("\/api\/whatsapp-send"[\s\S]{0,220}authKey/);
 });

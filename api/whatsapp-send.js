@@ -17,9 +17,10 @@ function getMode() {
   return raw.toLowerCase() === "live" ? "live" : "dry_run";
 }
 
-function normalizePhone(value) {
+export function normalizePhone(value) {
   const digits = String(value || "").replace(/\D/g, "");
   if (!digits) return "";
+  if (digits.length === 11 && digits.startsWith("0")) return `91${digits.slice(1)}`;
   if (digits.length === 10) return `91${digits}`;
   return digits;
 }
@@ -175,7 +176,7 @@ function templateAllowlist() {
     membership_failed: env("MSG91_MEMBERSHIP_FAILED_TEMPLATE"),
     tournament_success: env("MSG91_TOURNAMENT_SUCCESS_TEMPLATE"),
     tournament_failed: env("MSG91_TOURNAMENT_FAILED_TEMPLATE"),
-    food_success: QLOUNGE_SUCCESS_TEMPLATE,
+    food_success: env("MSG91_FOOD_SUCCESS_TEMPLATE") || QLOUNGE_SUCCESS_TEMPLATE,
     food_failed: env("MSG91_FOOD_FAILED_TEMPLATE"),
     booking_success: env("MSG91_BOOKING_SUCCESS_TEMPLATE"),
     booking_failed: env("MSG91_BOOKING_FAILED_TEMPLATE"),
@@ -445,22 +446,57 @@ export default async function handler(req, res) {
       });
     }
 
-    const upstream = await fetch(templateResolution.templateName === QLOUNGE_SUCCESS_TEMPLATE ? MSG91_WHATSAPP_BULK_URL : MSG91_WHATSAPP_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        authkey: authKey,
-      },
-      body: JSON.stringify(msg91RequestBody),
-    });
+    const targetUrl = templateResolution.templateName === QLOUNGE_SUCCESS_TEMPLATE ? MSG91_WHATSAPP_BULK_URL : MSG91_WHATSAPP_URL;
+    let upstream = null;
+    let rawText = "";
+    let lastNetErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        upstream = await fetch(targetUrl, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            authkey: authKey,
+          },
+          body: JSON.stringify(msg91RequestBody),
+        });
+        rawText = await upstream.text();
+        if (upstream.ok || upstream.status < 500) break;
+      } catch (err) {
+        lastNetErr = err;
+      }
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 350));
+    }
 
-    const rawText = await upstream.text();
+    if (!upstream) {
+      throw lastNetErr || new Error("MSG91 upstream request failed");
+    }
 
     let upstreamJson = null;
     try {
       upstreamJson = rawText ? JSON.parse(rawText) : null;
     } catch {
       upstreamJson = null;
+    }
+
+    try {
+      const sbUrl = env("SUPABASE_URL") || env("VITE_SUPABASE_URL");
+      const sbKey = env("SUPABASE_SERVICE_ROLE_KEY") || env("QCLUB_SUPABASE_SERVICE_ROLE_KEY");
+      if (sbUrl && sbKey) {
+        const sb = createClient(sbUrl, sbKey, { auth: { persistSession: false } });
+        await sb.from("snooker_notification_requests").insert({
+          phone,
+          channel: "WHATSAPP",
+          status: upstream.ok ? "SENT" : "FAILED",
+          provider: "MSG91",
+          provider_response: upstreamJson || { raw: cleanText(rawText, 1000) },
+          error: upstream.ok ? null : cleanText(rawText, 1000),
+          requested_by: cleanText(callerAuth.staffId || callerAuth.kind || "system", 120),
+          sent_at: upstream.ok ? new Date().toISOString() : null,
+        });
+      }
+    } catch {
+      // Non-fatal: delivery audit logging must never break WhatsApp response
     }
 
     return res.status(upstream.status).json({
