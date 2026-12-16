@@ -17862,7 +17862,7 @@ await fetch("/api/snooker/v1/website/state", {
           </label>
 
           <label className="cols-6">
-            Able to work full standing/floor shifts (1:00 PM – 11:00 PM)? *
+            Able to work full standing/floor shifts (10:00 AM – 8:00 PM)? *
             <select value={form.floorShiftFitness} onChange={(e) => update("floorShiftFitness", e.target.value)}>
               <option value="">Select</option>
               <option>Yes</option>
