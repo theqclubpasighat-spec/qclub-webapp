@@ -17514,15 +17514,31 @@ function JobApplicationPage({ data, commit }) {
     eveningDuty: "",
     cleaningDuty: "",
     tobaccoUse: "",
+    cueSportsExperience: "",
+    joiningAvailability: "",
+    floorShiftFitness: "",
     reason: "",
     contractAccepted: false,
     tobaccoPolicyAccepted: false,
   });
 
   const [photoFile, setPhotoFile] = useState(null);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState("");
   const [aadhaarFile, setAadhaarFile] = useState(null);
   const [panFile, setPanFile] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [submittedInfo, setSubmittedInfo] = useState(null);
+
+  useEffect(() => {
+    if (!photoFile) {
+      setPhotoPreviewUrl("");
+      return;
+    }
+    const url = URL.createObjectURL(photoFile);
+    setPhotoPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photoFile]);
 
   const update = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -17545,34 +17561,36 @@ function JobApplicationPage({ data, commit }) {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-
-    if (!acceptingApplications) {
-      alert("Applications are currently closed.");
+    setFormError("");
+    const fail = (msg) => {
+      setFormError(msg);
       return;
-    }
-    if (!form.position) return alert("Please select position applied for.");
+    };
 
-    if (!form.name.trim()) return alert("Full name is required.");
-    if (!form.age.trim()) return alert("Age is required.");
-    if (!form.phone.trim()) return alert("Phone / WhatsApp number is required.");
-    if (!form.address.trim()) return alert("Address is required.");
-    if (!form.aadhaarNumber.trim()) return alert("Aadhaar number is required.");
+    if (!acceptingApplications) return fail("Applications are currently closed.");
+    if (!form.position) return fail("Please select position applied for.");
+    if (!form.name.trim()) return fail("Full name is required.");
+    if (!form.age.trim()) return fail("Age is required.");
+    if (!form.phone.trim()) return fail("Phone / WhatsApp number is required.");
+    if (!form.address.trim()) return fail("Address is required.");
+    if (!form.aadhaarNumber.trim()) return fail("Aadhaar number is required.");
 
-const cleanAadhaar = form.aadhaarNumber.trim().replace(/\s+/g, "");
-const aadhaarOk = /^[0-9]{12}$/.test(cleanAadhaar);
-if (!aadhaarOk) return alert("Enter a valid 12-digit Aadhaar number.");
+    const cleanAadhaar = form.aadhaarNumber.trim().replace(/\s+/g, "");
+    if (!/^[0-9]{12}$/.test(cleanAadhaar)) return fail("Enter a valid 12-digit Aadhaar number.");
 
-if (!form.panNumber.trim()) return alert("PAN number is required.");
+    if (!form.panNumber.trim()) return fail("PAN number is required.");
     const cleanPan = form.panNumber.trim().toUpperCase();
-const panOk = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(cleanPan);
-if (!panOk) return alert("Enter a valid PAN number. Example: ABCDE1234F");
+    if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(cleanPan)) return fail("Enter a valid PAN number. Example: ABCDE1234F");
 
-if (!form.techComfort) return alert("Please select smartphone/computer comfort.");
-if (!form.eveningDuty) return alert("Please select evening duty comfort.");
-if (!form.cleaningDuty) return alert("Please select cleaning duty comfort.");
-if (!form.tobaccoUse) return alert("Please select tobacco/gutka/pan masala answer.");
-    if (!form.contractAccepted) return alert("Please accept the 12-month notarized contract condition.");
-    if (!form.tobaccoPolicyAccepted) return alert("Please accept the tobacco-free workplace policy.");
+    if (!form.techComfort) return fail("Please select smartphone/computer comfort.");
+    if (!form.eveningDuty) return fail("Please select evening duty comfort.");
+    if (!form.cleaningDuty) return fail("Please select cleaning duty comfort.");
+    if (!form.tobaccoUse) return fail("Please select tobacco/gutka/pan masala answer.");
+    if (!form.cueSportsExperience) return fail("Please select your snooker/pool familiarity.");
+    if (!form.joiningAvailability) return fail("Please select your earliest joining availability.");
+    if (!form.floorShiftFitness) return fail("Please confirm full floor/standing shift readiness.");
+    if (!form.contractAccepted) return fail("Please accept the 12-month notarized contract condition.");
+    if (!form.tobaccoPolicyAccepted) return fail("Please accept the tobacco-free workplace policy.");
 
     try {
       validateFile(photoFile, ["jpeg", "jpg", "png"], 2, "Recent photograph");
@@ -17625,34 +17643,18 @@ await fetch("/api/snooker/v1/website/state", {
   if (!response.ok) throw new Error(result?.error || "Unable to securely save application.");
 });
 
-try {
-  const whatsappSettings = data.whatsappPersistence?.settings || {};
-
-  await fetch("/api/whatsapp-send", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      senderLabel: whatsappSettings.senderLabel,
-      phone: normalizeWhatsappNumber(form.phone),
-      templateName: jobTemplate,
-      templateParams: [form.name, applicationId],
-      label: "job_application_received",
-      text: jobWhatsappDraft.text,
-    }),
-  });
-} catch (waError) {
-  console.warn("Job application WhatsApp send failed:", waError);
-}
-
-      alert("Application submitted successfully. The Q Club will contact shortlisted candidates.");
+      setSubmittedInfo({
+        applicationId,
+        name: form.name.trim(),
+        position: form.position,
+        phone: form.phone.trim(),
+      });
       setForm({
         position: "",
         name: "",
         age: "",
         phone: "",
-          email: "",
+        email: "",
         address: "",
         education: "",
         experience: "",
@@ -17663,6 +17665,9 @@ try {
         eveningDuty: "",
         cleaningDuty: "",
         tobaccoUse: "",
+        cueSportsExperience: "",
+        joiningAvailability: "",
+        floorShiftFitness: "",
         reason: "",
         contractAccepted: false,
         tobaccoPolicyAccepted: false,
@@ -17672,7 +17677,7 @@ try {
       setPanFile(null);
       event.target.reset();
     } catch (error) {
-      alert(error?.message || "Unable to submit application.");
+      setFormError(error?.message || "Unable to submit application.");
     } finally {
       setBusy(false);
     }
@@ -17702,15 +17707,45 @@ try {
   subtitle="Join one of Arunachal Pradesh's most modern premium recreation and entertainment clubs."
 />
       <div className="container">
+        {submittedInfo ? (
+          <div className="card" style={{ border: "1px solid #2e7d52", background: "#0b2216", marginBottom: 20 }}>
+            <div style={{ color: "#7df0ad", fontWeight: 800, fontSize: 13, letterSpacing: "0.08em" }}>
+              APPLICATION RECEIVED
+            </div>
+            <h2 style={{ margin: "6px 0 10px" }}>Thank you, {submittedInfo.name}!</h2>
+            <p className="muted" style={{ marginBottom: 12 }}>
+              Your application for <strong>{submittedInfo.position}</strong> has been recorded. Shortlisted candidates will be contacted via WhatsApp/Phone ({submittedInfo.phone}).
+            </p>
+            <div style={{ padding: "10px 14px", borderRadius: 10, background: "#113322", display: "inline-block", marginBottom: 16 }}>
+              Application ID: <strong style={{ color: "#fde68a" }}>{submittedInfo.applicationId}</strong>
+            </div>
+            <div>
+              <button className="btn secondary" type="button" onClick={() => setSubmittedInfo(null)}>
+                Submit Another Application
+              </button>
+            </div>
+          </div>
+        ) : (
         <form className="card grid" onSubmit={handleSubmit}>
           <div className="cols-12">
             <h2>Join The Q Club Team</h2>
-<p className="muted">
-  Smart • Professional • Tech-Friendly • Growth-Oriented
-</p>
-<p className="muted">
-  Please fill the form carefully. Photograph, Aadhaar and PAN uploads are mandatory.
-</p>
+            <p className="muted">
+              Smart • Professional • Tech-Friendly • Growth-Oriented
+            </p>
+            <p className="muted">
+              Complete the 3 sections below. Recent photograph, Aadhaar, and PAN uploads are mandatory.
+            </p>
+          </div>
+          {formError ? (
+            <div className="cols-12" role="alert" style={{ padding: "10px 14px", borderRadius: 10, background: "#3b1414", border: "1px solid #ef4444", color: "#fecaca", fontWeight: 600 }}>
+              {formError}
+            </div>
+          ) : null}
+
+          <div className="cols-12" style={{ borderTop: "1px solid #243b2e", paddingTop: 12, marginTop: 4 }}>
+            <strong style={{ color: "#d9b44a", fontSize: 13, letterSpacing: "0.08em" }}>
+              1. ROLE &amp; PERSONAL DETAILS
+            </strong>
           </div>
 <label className="cols-12">
   Position Applied For *
@@ -17755,6 +17790,12 @@ try {
             <textarea value={form.address} onChange={(e) => update("address", e.target.value)} />
           </label>
 
+          <div className="cols-12" style={{ borderTop: "1px solid #243b2e", paddingTop: 12, marginTop: 8 }}>
+            <strong style={{ color: "#d9b44a", fontSize: 13, letterSpacing: "0.08em" }}>
+              3. KYC DOCUMENTS &amp; DECLARATIONS
+            </strong>
+          </div>
+
           <label className="cols-6">
             Aadhaar Number *
             <input value={form.aadhaarNumber} onChange={(e) => update("aadhaarNumber", e.target.value)} />
@@ -17768,6 +17809,13 @@ try {
           <label className="cols-6">
             Recent Photograph * (JPG/PNG, max 2 MB)
             <input type="file" accept="image/jpeg,image/png" onChange={(e) => setPhotoFile(e.target.files?.[0] || null)} />
+            {photoPreviewUrl ? (
+              <img
+                src={photoPreviewUrl}
+                alt="Applicant preview"
+                style={{ marginTop: 8, width: 72, height: 72, objectFit: "cover", borderRadius: 10, border: "1px solid #d9b44a" }}
+              />
+            ) : null}
           </label>
 
           <label className="cols-6">
@@ -17780,9 +17828,46 @@ try {
             <input type="file" accept="image/jpeg,image/png,application/pdf" onChange={(e) => setPanFile(e.target.files?.[0] || null)} />
           </label>
 
+          <div className="cols-12" style={{ borderTop: "1px solid #243b2e", paddingTop: 12, marginTop: 8 }}>
+            <strong style={{ color: "#d9b44a", fontSize: 13, letterSpacing: "0.08em" }}>
+              2. SKILLS, SHIFT &amp; CLUB FIT
+            </strong>
+          </div>
+
           <label className="cols-6">
             Languages Known
             <input value={form.languages} onChange={(e) => update("languages", e.target.value)} />
+          </label>
+
+          <label className="cols-6">
+            Snooker / Pool Familiarity *
+            <select value={form.cueSportsExperience} onChange={(e) => update("cueSportsExperience", e.target.value)}>
+              <option value="">Select</option>
+              <option>None</option>
+              <option>Casual Player</option>
+              <option>Regular Snooker / Pool Player</option>
+              <option>Tournament / Referee Experienced</option>
+            </select>
+          </label>
+
+          <label className="cols-6">
+            Earliest Joining Availability *
+            <select value={form.joiningAvailability} onChange={(e) => update("joiningAvailability", e.target.value)}>
+              <option value="">Select</option>
+              <option>Immediate</option>
+              <option>Within 7 Days</option>
+              <option>Within 15 Days</option>
+              <option>1 Month Notice</option>
+            </select>
+          </label>
+
+          <label className="cols-6">
+            Able to work full standing/floor shifts (1:00 PM – 11:00 PM)? *
+            <select value={form.floorShiftFitness} onChange={(e) => update("floorShiftFitness", e.target.value)}>
+              <option value="">Select</option>
+              <option>Yes</option>
+              <option>No</option>
+            </select>
           </label>
 
           <label className="cols-12">
@@ -17865,6 +17950,7 @@ try {
             </button>
           </div>
         </form>
+        )}
       </div>
       <BottomPadding />
     </>

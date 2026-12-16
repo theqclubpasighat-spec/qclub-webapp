@@ -33,7 +33,7 @@ export function websitePublicState(state={}){
  hallOfFame:rows(state.hallOfFame,['id','name','title','photo','year','achievement','description']),
  membersPage:rows(state.membersPage,['id','name','tier','joinedOn','note','photo','photoPath','createdAt','updatedAt']),
  memberships:rows(state.memberships,['id','tier','price','perks','note']),
- jobSettings:{acceptingApplications:state.jobSettings?.acceptingApplications===true,positions:(state.jobSettings?.positions||[]).map(p=>typeof p==='string'?p:fields(p,['id','title','description']))},
+ jobSettings:{acceptingApplications:state.jobSettings?.acceptingApplications===true,currentCycle:String(state.jobSettings?.currentCycle||''),positions:(state.jobSettings?.positions||[]).map(p=>typeof p==='string'?p:fields(p,['id','title','description']))},
  announcements:rows(state.announcements,['id','text','link','createdAt','expiresAt','type']),
  booking:{tables:rows(state.booking?.tables,TABLE)},
  tournaments:(state.tournaments||[]).map(t=>({...fields(t,['id','name','month','game','format','isCurrent','participantIds','registrationFee','registrationNote','balancedFormatTitle','balancedFormatSubtitle','balancedFormatDescription','createdAt','updatedAt']),matches:rows(t.matches,MATCH)})),
@@ -91,6 +91,37 @@ export async function websiteStateTransport(db,req){
   }
   const saved=await db.from('qclub_public_submissions').insert({kind,payload}).select('id,created_at').single();
   if(saved.error||!saved.data)throw new SecurityError(503,'SUBMISSION_UNAVAILABLE');
+  if(kind==='job_application'){
+    try{
+      const mode=String(process.env.MSG91_WHATSAPP_MODE||'dry_run').trim().toLowerCase();
+      const authKey=String(process.env.MSG91_AUTH_KEY||'').trim();
+      const sender=String(process.env.MSG91_SENDER_NUMBER||'').trim();
+      const template=String(process.env.MSG91_JOB_APPLICATION_RECEIVED_TEMPLATE||'job_application_received').trim();
+      const digits=String(payload.phone||'').replace(/\D/g,'');
+      const phone=digits.length===11&&digits.startsWith('0')?'91'+digits.slice(1):digits.length===10?'91'+digits:digits;
+      if(mode==='live'&&authKey&&sender&&phone&&template){
+        const waBody={
+          integrated_number:sender,
+          content_type:'template',
+          payload:{
+            to:phone,
+            messaging_product:'whatsapp',
+            type:'template',
+            template:{
+              name:template,
+              language:{code:'en',policy:'deterministic'},
+              components:[{type:'body',parameters:[{type:'text',text:String(payload.name||'Applicant').slice(0,120)},{type:'text',text:String(payload.applicationId||saved.data.id).slice(0,120)}]}],
+            },
+          },
+        };
+        for(let i=0;i<2;i++){
+          const r=await fetch('https://control.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/',{method:'POST',headers:{'Content-Type':'application/json',authkey:authKey},body:JSON.stringify(waBody)});
+          if(r.ok||r.status<500)break;
+          if(i===0)await new Promise(x=>setTimeout(x,300));
+        }
+      }
+    }catch{}
+  }
   return {ok:true,id:saved.data.id,createdAt:saved.data.created_at};
  }
  const {data,error}=await db.from('qclub_state').select('state,updated_at').eq('key','main').single();

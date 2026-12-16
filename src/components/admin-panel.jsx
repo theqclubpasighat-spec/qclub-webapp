@@ -1994,6 +1994,10 @@ window.location.reload();
 
 <div>Smartphone/Computer: {app.techComfort || "—"}</div>
 
+<div>Snooker/Pool Familiarity: {app.cueSportsExperience || "—"}</div>
+<div>Joining Availability: {app.joiningAvailability || "—"}</div>
+<div>Floor/Standing Shift Fit: {app.floorShiftFitness || "—"}</div>
+
 <div>Evening Duty: {app.eveningDuty || "—"}</div>
 
 <div>Cleaning Duties: {app.cleaningDuty || "—"}</div>
