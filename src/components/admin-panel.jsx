@@ -765,13 +765,34 @@ const whatsappOptOuts = Array.isArray(whatsappPersistence?.optOuts)
   ? whatsappPersistence.optOuts
   : getWhatsappOptOuts();
   const [jobSearch, setJobSearch] = useState("");
+  const [showArchivedJobs, setShowArchivedJobs] = useState(false);
   const jobApplications = Array.isArray(data.jobApplications)
   ? data.jobApplications
   : [];
 
+const currentHiringCycle = String(data.jobSettings?.currentCycle || new Date().toISOString().slice(0, 7));
+const activeJobApplications = jobApplications.filter((app) => !app.archived);
+const archivedJobApplications = jobApplications.filter((app) => !!app.archived);
+
+const normJobPhone = (v) => String(v || "").replace(/\D/g, "").slice(-10);
+const archivedHistoryByKey = new Map();
+for (const oldApp of archivedJobApplications) {
+  const p = normJobPhone(oldApp.phone);
+  const em = String(oldApp.email || "").trim().toLowerCase();
+  if (p) archivedHistoryByKey.set(`p:${p}`, oldApp);
+  if (em) archivedHistoryByKey.set(`e:${em}`, oldApp);
+}
+const findPriorApplication = (app) => {
+  if (app.archived) return null;
+  const p = normJobPhone(app.phone);
+  const em = String(app.email || "").trim().toLowerCase();
+  return (p && archivedHistoryByKey.get(`p:${p}`)) || (em && archivedHistoryByKey.get(`e:${em}`)) || null;
+};
+
+const visibleJobApplications = showArchivedJobs ? jobApplications : activeJobApplications;
 const jobSearchText = jobSearch.trim().toLowerCase();
 
-const filteredJobApplications = jobApplications.filter((app) => {
+const filteredJobApplications = visibleJobApplications.filter((app) => {
   if (!jobSearchText) return true;
 
   return [
@@ -780,13 +801,14 @@ const filteredJobApplications = jobApplications.filter((app) => {
     app.email,
     app.applicationId,
     app.position,
+    app.cycle,
   ]
     .join(" ")
     .toLowerCase()
     .includes(jobSearchText);
 });
 
-const jobCounts = jobApplications.reduce(
+const jobCounts = activeJobApplications.reduce(
   (acc, app) => {
     const status = String(app.status || "new").toLowerCase();
 
@@ -1837,7 +1859,7 @@ window.location.reload();
           </AdminCollapse>
           <AdminCollapse
   title="Job Applications"
-  subtitle={`${data.jobApplications?.length || 0} applications received`}
+  subtitle={`${activeJobApplications.length} active (${currentHiringCycle}) • ${archivedJobApplications.length} archived`}
 >
   <div className="grid" style={{ marginBottom: 12 }}>
   <div className="card cols-3" style={{ margin: 0 }}>
@@ -1869,7 +1891,7 @@ window.location.reload();
     />
   </label>
 </div>
-  <div style={{ marginBottom: 12 }}>
+  <div style={{ marginBottom: 12, display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", justifyContent: "space-between" }}>
     <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
       <input
         type="checkbox"
@@ -1884,17 +1906,72 @@ window.location.reload();
           })
         }
       />
-      Accepting Job Applications
+      Accepting Job Applications (Drive: <b>{currentHiringCycle}</b>)
     </label>
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      <button
+        type="button"
+        className="btn secondary"
+        onClick={() => setShowArchivedJobs((v) => !v)}
+      >
+        {showArchivedJobs ? `Hide Archived (${archivedJobApplications.length})` : `Show Archived (${archivedJobApplications.length})`}
+      </button>
+      {activeJobApplications.length > 0 ? (
+        <button
+          type="button"
+          className="btn secondary"
+          onClick={() => {
+            if (!window.confirm(`Archive all ${activeJobApplications.length} active applicants into "${currentHiringCycle}" and start a fresh hiring drive? No applicant data will be deleted.`)) return;
+            const nextCycle = new Date().toISOString().slice(0, 7);
+            commit({
+              ...data,
+              jobSettings: {
+                ...(data.jobSettings || {}),
+                currentCycle: nextCycle,
+              },
+              jobApplications: jobApplications.map((a) =>
+                a.archived ? a : { ...a, archived: true, cycle: a.cycle || currentHiringCycle }
+              ),
+            });
+          }}
+        >
+          Archive &amp; Start New Drive
+        </button>
+      ) : null}
+    </div>
   </div>
 
-  {filteredJobApplications.map((app) => (
+  {filteredJobApplications.length === 0 ? (
+    <div className="muted" style={{ padding: "12px 0" }}>
+      No active applicants in drive {currentHiringCycle}. Click "Show Archived ({archivedJobApplications.length})" to view previous batches.
+    </div>
+  ) : null}
+
+  {filteredJobApplications.map((app) => {
+    const priorApp = findPriorApplication(app);
+    return (
     <div
       key={app.id}
       className="card"
-      style={{ marginBottom: 12 }}
+      style={{ marginBottom: 12, opacity: app.archived ? 0.78 : 1 }}
     >
-      <div><b>{app.name}</b></div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+        <b>{app.name}</b>
+        {app.archived ? (
+          <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 999, background: "#2a2f2c", color: "#cbd5e1" }}>
+            Archived ({app.cycle || "2026-06"})
+          </span>
+        ) : (
+          <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 999, background: "#143d27", color: "#7df0ad" }}>
+            Drive {app.cycle || currentHiringCycle}
+          </span>
+        )}
+        {priorApp ? (
+          <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 999, background: "#4a2c0a", border: "1px solid #f59e0b", color: "#fde68a", fontWeight: 700 }}>
+            Previously Applied ({priorApp.cycle || "2026-06"} • Status: {priorApp.status || "new"})
+          </span>
+        ) : null}
+      </div>
       <div>Application ID: {app.applicationId || app.id || "—"}</div>
 
 <div>Position: {app.position || "—"}</div>
@@ -2115,7 +2192,8 @@ window.location.reload();
 </span>
       </div>
     </div>
-  ))}
+    );
+  })}
 </AdminCollapse>
 <AdminCollapse
             title="Hidden Admin Pages / Audit Links"

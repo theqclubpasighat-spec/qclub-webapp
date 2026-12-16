@@ -17593,6 +17593,8 @@ const application = {
   applicationId,
   createdAt: new Date().toISOString(),
   status: "new",
+  cycle: data.jobSettings?.currentCycle || new Date().toISOString().slice(0, 7),
+  archived: false,
         ...form,
         photo: photoUpload,
         aadhaarFile: aadhaarUpload,
@@ -17632,8 +17634,6 @@ try {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      authKey: whatsappSettings.authKey,
-      senderNumber: whatsappSettings.senderNumber,
       senderLabel: whatsappSettings.senderLabel,
       phone: normalizeWhatsappNumber(form.phone),
       templateName: jobTemplate,
