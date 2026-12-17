@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { authenticate, SecurityError, tokenHash } from './foundation.js';
 export const PRIVATE_BUCKET = 'qclub-applicant-documents';
-const PUBLIC_FOLDERS = new Set(['general','gallery','players','members','shop-items','menu-items','menu-categories','hall-of-fame','hero-slides']);
+const PUBLIC_FOLDERS = new Set(['general','gallery','players','members','shop-items','menu-items','menu-categories','hall-of-fame','hero-slides','tv-intro-videos']);
 const JOB_FOLDERS = new Set(['job-applications/photos','job-applications/aadhaar','job-applications/pan']);
-const TYPES = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','video/mp4':'mp4','video/webm':'webm','application/pdf':'pdf'};
+const TYPES = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov','application/pdf':'pdf'};
 const fail = (status, code) => { throw new SecurityError(status, code); };
 export function applicantPath(file) {
   const path = file?.path;
@@ -44,8 +44,8 @@ export async function storageTransport(db,req) {
   const {folder,type,size}=body;
   const job=JOB_FOLDERS.has(folder);
   if(!job&&!PUBLIC_FOLDERS.has(folder)) fail(400,'INVALID_FOLDER');
-  const isVideo = type === 'video/mp4' || type === 'video/webm';
-  if((job&&!['image/jpeg','image/png','application/pdf'].includes(type))||!TYPES[type]||(!job&&type==='application/pdf')||(isVideo&&folder!=='players')||(folder==='job-applications/photos'&&!['image/jpeg','image/png'].includes(type))) fail(400,'INVALID_FILE_TYPE');
+  const isVideo = type === 'video/mp4' || type === 'video/webm' || type === 'video/quicktime';
+  if((job&&!['image/jpeg','image/png','application/pdf'].includes(type))||!TYPES[type]||(!job&&type==='application/pdf')||(isVideo&&folder!=='players'&&folder!=='tv-intro-videos')||(folder==='job-applications/photos'&&!['image/jpeg','image/png'].includes(type))) fail(400,'INVALID_FILE_TYPE');
   const max=job?(folder.endsWith('/photos')?2:3)*1024*1024:20*1024*1024;
   if(!Number.isInteger(size)||size<=0||size>max) fail(413,'FILE_TOO_LARGE');
   if(job) {
