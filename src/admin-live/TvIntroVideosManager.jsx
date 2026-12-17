@@ -48,15 +48,18 @@ export function TvIntroVideosManager() {
 
   async function savePatch(patch) {
     const token = getAdminToken();
+    const freshRes = await fetch("/api/snooker/v1/website/state", { cache: "no-store" });
+    const freshJson = freshRes.ok ? await freshRes.json().catch(() => null) : null;
+    const latestRev = freshJson?.updatedAt || baseUpdatedAt;
     const res = await fetch("/api/snooker/v1/website/state", {
-      method: "PUT",
+      method: "PATCH",
       headers: {
         "Content-Type": "application/json",
         ...(token ? { Authorization: "Bearer " + token } : {}),
       },
       body: JSON.stringify({
-        baseUpdatedAt,
-        state: patch,
+        baseUpdatedAt: latestRev,
+        patch,
       }),
     });
     const payload = await res.json().catch(() => ({}));
