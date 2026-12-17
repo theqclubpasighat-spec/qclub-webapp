@@ -1,6 +1,12 @@
 import { supabase } from '../supabase.js';
 function adminToken() {
-  try { return sessionStorage.getItem('qclub_admin_access_token_v2') || ''; } catch { return ''; }
+  try {
+    return (
+      sessionStorage.getItem('qclub_admin_access_token_v2') ||
+      sessionStorage.getItem('qclub_admin_cms_token_v1') ||
+      ''
+    );
+  } catch { return ''; }
 }
 async function command(body,token=adminToken()) {
   const response=await fetch('/api/snooker/v1/website/storage',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json',...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify(body)});
@@ -15,6 +21,6 @@ export async function uploadProtectedFile(file,folder,token) {
   if(error)throw error;
   return {bucket:permit.bucket,path:permit.path,url:permit.url};
 }
-export async function deleteProtectedFile(path) {
-  if(path) await command({action:'delete',path});
+export async function deleteProtectedFile(path, token) {
+  if(path) await command({action:'delete',path}, token);
 }

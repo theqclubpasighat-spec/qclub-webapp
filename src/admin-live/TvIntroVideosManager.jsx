@@ -34,11 +34,20 @@ export function TvIntroVideosManager() {
     loadAll();
   }, []);
 
-  async function savePatch(patch) {
-    let token = "";
+  function getAdminToken() {
     try {
-      token = sessionStorage.getItem("qclub_admin_access_token_v2") || "";
-    } catch {}
+      return (
+        sessionStorage.getItem("qclub_admin_cms_token_v1") ||
+        sessionStorage.getItem("qclub_admin_access_token_v2") ||
+        ""
+      );
+    } catch {
+      return "";
+    }
+  }
+
+  async function savePatch(patch) {
+    const token = getAdminToken();
     const res = await fetch("/api/snooker/v1/website/state", {
       method: "PUT",
       headers: {
@@ -67,7 +76,7 @@ export function TvIntroVideosManager() {
     setBusy(true);
     setStatus("Uploading video...");
     try {
-      const uploaded = await uploadProtectedFile(file, "tv-intro-videos");
+      const uploaded = await uploadProtectedFile(file, "tv-intro-videos", getAdminToken());
       const title = file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ");
       const entry = {
         id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
@@ -94,7 +103,7 @@ export function TvIntroVideosManager() {
     setStatus("Deleting video...");
     try {
       if (vid.videoPath) {
-        try { await deleteProtectedFile(vid.videoPath); } catch {}
+        try { await deleteProtectedFile(vid.videoPath, getAdminToken()); } catch {}
       }
       const nextList = tvIntroVideos.filter((_, i) => i !== idx);
       await savePatch({ tvIntroVideos: nextList });
