@@ -76,10 +76,11 @@ export function TvProfilesDisplay({ data }) {
     const effective = liveState || data || {};
     const players = Array.isArray(effective.players) ? effective.players : [];
     const extraVideos = Array.isArray(effective.tvIntroVideos) ? effective.tvIntroVideos : [];
+    const hiddenUrls = new Set(Array.isArray(effective.hiddenTvVideoUrls) ? effective.hiddenTvVideoUrls : []);
     const seen = new Set();
     const items = [];
     const isPlayableVideo = (url) =>
-      Boolean(url) && !/\.(gif|webp|jpg|jpeg|png|svg)(\?|$)/i.test(url);
+      Boolean(url) && !hiddenUrls.has(url) && !/\.(gif|webp|jpg|jpeg|png|svg)(\?|$)/i.test(url);
 
     for (const p of players) {
       const url = String(p?.videoUrl || p?.video || "").trim();

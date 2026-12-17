@@ -1,4 +1,4 @@
-import { uploadProtectedFile } from '../lib/storage-client.js';
+import { uploadProtectedFile, deleteProtectedFile } from '../lib/storage-client.js';
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { PageShell } from "./page-helpers";
@@ -766,6 +766,20 @@ const whatsappOptOuts = Array.isArray(whatsappPersistence?.optOuts)
   : getWhatsappOptOuts();
   const [jobSearch, setJobSearch] = useState("");
   const [showArchivedJobs, setShowArchivedJobs] = useState(false);
+  const [builtInTvVideos, setBuiltInTvVideos] = useState([]);
+
+  useEffect(() => {
+    let stop = false;
+    fetch("/tv-videos/manifest.json", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((m) => {
+        if (!stop && Array.isArray(m?.videos)) setBuiltInTvVideos(m.videos);
+      })
+      .catch(() => {});
+    return () => {
+      stop = true;
+    };
+  }, []);
   const jobApplications = Array.isArray(data.jobApplications)
   ? data.jobApplications
   : [];
@@ -1261,7 +1275,7 @@ function persistWhatsappOptOuts(list) {
 
           <AdminCollapse
             title="TV Intro Videos (/tv-profiles)"
-            subtitle={`${(data.tvIntroVideos || []).length} custom video(s) uploaded • auto-plays with sound on TV`}
+            subtitle={`${(data.tvIntroVideos || []).length} custom + ${builtInTvVideos.filter((v) => !(data.hiddenTvVideoUrls || []).includes(v.videoUrl)).length} built-in video(s) active on TV`}
           >
             <div className="row" style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}>
               <label className="btn primary" style={{ cursor: "pointer" }}>
@@ -1300,13 +1314,23 @@ function persistWhatsappOptOuts(list) {
               <a className="btn secondary" href="/tv-profiles" target="_blank" rel="noreferrer">
                 Open /tv-profiles TV ↗
               </a>
+
+              {(data.hiddenTvVideoUrls || []).length > 0 ? (
+                <button
+                  className="btn secondary"
+                  type="button"
+                  onClick={() => commit({ ...data, hiddenTvVideoUrls: [] })}
+                >
+                  Restore {(data.hiddenTvVideoUrls || []).length} Hidden Built-in Video(s)
+                </button>
+              ) : null}
             </div>
 
             <div className="muted" style={{ marginTop: 10 }}>
-              Uploaded videos automatically appear on <strong>/tv-profiles</strong> within 30 seconds (alongside the 10 built-in club intro videos).
+              Uploaded or deleted videos update <strong>/tv-profiles</strong> automatically within 30 seconds.
             </div>
 
-            {(data.tvIntroVideos || []).length > 0 ? (
+            {((data.tvIntroVideos || []).length > 0 || builtInTvVideos.some((v) => !(data.hiddenTvVideoUrls || []).includes(v.videoUrl))) ? (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginTop: 14 }}>
                 {(data.tvIntroVideos || []).map((vid, idx) => (
                   <div key={vid.id || idx} className="card" style={{ margin: 0, padding: 10 }}>
@@ -1323,8 +1347,11 @@ function persistWhatsappOptOuts(list) {
                       <button
                         className="btn danger"
                         type="button"
-                        onClick={() => {
-                          if (!confirm(`Remove "${vid.name || "this video"}" from /tv-profiles?`)) return;
+                        onClick={async () => {
+                          if (!confirm(`Delete "${vid.name || "this video"}" from /tv-profiles?`)) return;
+                          if (vid.videoPath) {
+                            try { await deleteProtectedFile(vid.videoPath); } catch {}
+                          }
                           commit({
                             ...data,
                             tvIntroVideos: (data.tvIntroVideos || []).filter((_, i) => i !== idx),
@@ -1336,6 +1363,37 @@ function persistWhatsappOptOuts(list) {
                     </div>
                   </div>
                 ))}
+
+                {builtInTvVideos
+                  .filter((v) => !(data.hiddenTvVideoUrls || []).includes(v.videoUrl))
+                  .map((vid) => (
+                    <div key={vid.id || vid.videoUrl} className="card" style={{ margin: 0, padding: 10 }}>
+                      <video
+                        src={vid.videoUrl}
+                        controls
+                        muted
+                        style={{ width: "100%", height: 130, objectFit: "cover", borderRadius: 8, background: "#000" }}
+                      />
+                      <div className="row between" style={{ marginTop: 8, alignItems: "center", gap: 8 }}>
+                        <span style={{ fontWeight: 700, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {vid.name}
+                        </span>
+                        <button
+                          className="btn danger"
+                          type="button"
+                          onClick={() => {
+                            if (!confirm(`Remove "${vid.name}" from /tv-profiles?`)) return;
+                            commit({
+                              ...data,
+                              hiddenTvVideoUrls: [...new Set([...(data.hiddenTvVideoUrls || []), vid.videoUrl])],
+                            });
+                          }}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
               </div>
             ) : null}
           </AdminCollapse>

@@ -989,6 +989,7 @@ committeeNotes: "",
 ],
         foodOrders: [],
     tvIntroVideos: [],
+    hiddenTvVideoUrls: [],
     jobApplications: [],
     jobSettings: {
   acceptingApplications: true,
@@ -1251,6 +1252,7 @@ committeeNotes: String(p?.committeeNotes || ""),
   : base.players,
 foodOrders: Array.isArray(src.foodOrders) ? src.foodOrders : base.foodOrders,
 tvIntroVideos: Array.isArray(src.tvIntroVideos) ? src.tvIntroVideos : base.tvIntroVideos,
+hiddenTvVideoUrls: Array.isArray(src.hiddenTvVideoUrls) ? src.hiddenTvVideoUrls : base.hiddenTvVideoUrls,
 jobApplications: Array.isArray(src.jobApplications) ? src.jobApplications : base.jobApplications,
 jobSettings: {
   ...base.jobSettings,
@@ -1512,6 +1514,7 @@ function protectOperationalCollections(currentState, nextState) {
     inventoryItems: Array.isArray(next.inventoryItems) ? next.inventoryItems : [],
     hallOfFame: Array.isArray(next.hallOfFame) ? next.hallOfFame : [],
     tvIntroVideos: Array.isArray(next.tvIntroVideos) ? next.tvIntroVideos : [],
+    hiddenTvVideoUrls: Array.isArray(next.hiddenTvVideoUrls) ? next.hiddenTvVideoUrls : [],
     jobApplications: Array.isArray(next.jobApplications) ? next.jobApplications : [],
 
     shopCatalog: {

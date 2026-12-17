@@ -16,8 +16,8 @@ const PRIVATE={
  COMMITTEE:['reviewHistory'],
 };
 const WRITABLE={
- ADMIN:['club','offers','photos','booking','players','foodPage','hallOfFame','jobSettings','membersPage','memberships','menuCatalog','shopCatalog','tournaments','mediaLibrary','tvIntroVideos','jobApplications','memberRegistry','foodOrders','archivedFoodOrders','shopReceipts','inventoryItems','speakerAlerts','whatsappJobs','reviewHistory','matchLedger','qChaseActiveGames'],
- STAFF:['booking','foodOrders','archivedFoodOrders','shopReceipts','inventoryItems','speakerAlerts','whatsappJobs','matchLedger','qChaseActiveGames','tvIntroVideos'],
+ ADMIN:['club','offers','photos','booking','players','foodPage','hallOfFame','jobSettings','membersPage','memberships','menuCatalog','shopCatalog','tournaments','mediaLibrary','tvIntroVideos','hiddenTvVideoUrls','jobApplications','memberRegistry','foodOrders','archivedFoodOrders','shopReceipts','inventoryItems','speakerAlerts','whatsappJobs','reviewHistory','matchLedger','qChaseActiveGames'],
+ STAFF:['booking','foodOrders','archivedFoodOrders','shopReceipts','inventoryItems','speakerAlerts','whatsappJobs','matchLedger','qChaseActiveGames','tvIntroVideos','hiddenTvVideoUrls'],
  COMMITTEE:['players','reviewHistory'],
 };
 export function websitePublicState(state={}){
@@ -36,6 +36,7 @@ export function websitePublicState(state={}){
  jobSettings:{acceptingApplications:state.jobSettings?.acceptingApplications===true,currentCycle:String(state.jobSettings?.currentCycle||''),positions:(state.jobSettings?.positions||[]).map(p=>typeof p==='string'?p:fields(p,['id','title','description']))},
  announcements:rows(state.announcements,['id','text','link','createdAt','expiresAt','type']),
  tvIntroVideos:rows(state.tvIntroVideos,['id','name','videoUrl','videoPath','createdAt']),
+ hiddenTvVideoUrls:(Array.isArray(state.hiddenTvVideoUrls)?state.hiddenTvVideoUrls:[]).filter(u=>typeof u==='string'),
  booking:{tables:rows(state.booking?.tables,TABLE)},
  tournaments:(state.tournaments||[]).map(t=>({...fields(t,['id','name','month','game','format','isCurrent','participantIds','registrationFee','registrationNote','balancedFormatTitle','balancedFormatSubtitle','balancedFormatDescription','createdAt','updatedAt']),matches:rows(t.matches,MATCH)})),
  };
