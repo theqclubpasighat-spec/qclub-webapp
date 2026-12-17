@@ -37,7 +37,7 @@ export function websitePublicState(state={}){
  announcements:rows(state.announcements,['id','text','link','createdAt','expiresAt','type']),
  tvIntroVideos:rows(state.tvIntroVideos,['id','name','videoUrl','videoPath','createdAt']),
  hiddenTvVideoUrls:(Array.isArray(state.hiddenTvVideoUrls)?state.hiddenTvVideoUrls:[]).filter(u=>typeof u==='string'),
- tvChannelMode:['auto','draw','scores','videos'].includes(String(state.tvChannelMode||'auto'))?String(state.tvChannelMode):'auto',
+ tvChannelMode:['auto','draw','scores','videos'].includes(String(state.tvChannelMode||''))?String(state.tvChannelMode):'auto',
  booking:{tables:rows(state.booking?.tables,TABLE)},
  tournaments:(state.tournaments||[]).map(t=>({...fields(t,['id','name','month','game','format','isCurrent','participantIds','registrationFee','registrationNote','balancedFormatTitle','balancedFormatSubtitle','balancedFormatDescription','createdAt','updatedAt']),matches:rows(t.matches,MATCH)})),
  };
