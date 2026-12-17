@@ -3,6 +3,7 @@ import { createAdminClient, changesBetween, originalFieldsForChanges, messageFor
 import "../admin-preview/style.css";
 import Notices from "../admin-preview/Notices.jsx";
 import StaffOperationsPanel from "../admin-preview/StaffOperationsPanel.jsx";
+import { TvIntroVideosManager } from "./TvIntroVideosManager.jsx";
 import {
   FeatureFlagsEditor,
   HeroSlidesEditor,
@@ -31,6 +32,7 @@ function initialTabForPath(pathname = "") {
   const reportsTab = noticesTab + 9;
   const rolesTab = noticesTab + 10;
   const staffOpsTab = noticesTab + 11;
+  const tvVideosTab = noticesTab + 12;
   const path = String(pathname || "").replace(/\/+$/, "") || "/admin";
   const map = {
     "/admin/club-details": 0,
@@ -81,6 +83,7 @@ export default function AdminLivePage() {
   const reportsTab = noticesTab + 9;
   const rolesTab = noticesTab + 10;
   const staffOpsTab = noticesTab + 11;
+  const tvVideosTab = noticesTab + 12;
 
   const roleGroups = [
     { title:"Staff operations", description:"Daily counter, orders, members and stock tools already in production.", items:[
@@ -101,7 +104,8 @@ export default function AdminLivePage() {
       {label:"Table 2 TV Display",href:"/snooker/t2/display",note:"Dedicated scoreboard display for Table 2"},
       {label:"Tournament Draw Operator",href:"/tournament-draw",note:"Run cryptographic Draw of Lots & assign T1/T2 matches"},
       {label:"Tournament Draw TV Display",href:"/tournament-draw-display",note:"Full-screen TV broadcast for the Draw of Lots ceremony"},
-      {label:"Player Intro Videos & Photos TV",href:"/tv-profiles",note:"Full-screen TV showcase cycling player intro videos, profile photos & stats"},
+      {label:"Pro TV Broadcast (All-in-One)",href:"/tv-pro",note:"Permanent Fully Kiosk URL: auto-switches Live Scores, Standings, Draw & Intro Videos"},
+      {label:"Player Intro Videos TV",href:"/tv-profiles",note:"Full-screen club & tournament player intro videos with sound"},
       {label:"Tournament Registration",href:"/tournament-register",note:"Register players, upload photos & manage tournament entries"},
       {label:"Livestream Overlay",href:"/tournament/overlay",note:"Clean broadcast overlay for Facebook/YouTube streaming"},
     ]},
@@ -146,8 +150,8 @@ export default function AdminLivePage() {
     { title:"Commerce", description:"Public products, memberships and table pricing without operational customer records.", items:[
       {label:"Membership tiers",tab:membershipsTab},{label:"Table rates",tab:ratesTab},{label:"QShop catalogue",tab:shopTab},
     ]},
-    { title:"Presentation", description:"Homepage media, colours and V2 visibility settings.", items:[
-      {label:"Hero slides",tab:heroTab},{label:"Theme",tab:themeTab},{label:"Feature flags",tab:flagsTab},
+    { title:"Presentation", description:"Homepage media, TV intro videos, colours and V2 visibility settings.", items:[
+      {label:"Hero slides",tab:heroTab},{label:"TV Intro Videos",tab:tvVideosTab},{label:"Theme",tab:themeTab},{label:"Feature flags",tab:flagsTab},
     ]},
     { title:"Communication", description:"Approved notification template names only; credentials remain server-side.", items:[
       {label:"Notification templates",tab:templatesTab},
@@ -308,6 +312,7 @@ export default function AdminLivePage() {
         <button aria-pressed={tab===ratesTab} onClick={()=>setTab(ratesTab)}>Table rates</button>
         <button aria-pressed={tab===shopTab} onClick={()=>setTab(shopTab)}>QShop catalogue</button>
         <button aria-pressed={tab===heroTab} onClick={()=>setTab(heroTab)}>Hero slides</button>
+        <button aria-pressed={tab===tvVideosTab} onClick={()=>setTab(tvVideosTab)}>TV Intro Videos</button>
         <button aria-pressed={tab===themeTab} onClick={()=>setTab(themeTab)}>Theme</button>
         <button aria-pressed={tab===templatesTab} onClick={()=>setTab(templatesTab)}>Notification templates</button>
         <button aria-pressed={tab===flagsTab} onClick={()=>setTab(flagsTab)}>Feature flags</button>
@@ -340,6 +345,7 @@ export default function AdminLivePage() {
           : tab===reportsTab ? <ReportsAuditOverview groups={reportGroups}/>
           : tab===rolesTab ? <RoleToolsOverview groups={roleGroups}/>
           : tab===staffOpsTab ? <StaffOperationsPanel client={client} actor={actor}/>
+          : tab===tvVideosTab ? <TvIntroVideosManager/>
           : <section className="card">
               <h2>{current.title}</h2>
               {current.fields.map(([key,label,kind])=><div className="field" key={key}>
