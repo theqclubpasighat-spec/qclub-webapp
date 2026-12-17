@@ -30,3 +30,22 @@ fs.writeFileSync(
 );
 
 console.log("Q Club version.json updated:", version);
+
+// Auto-discover intro profile videos in public/tv-videos for /tv-profiles
+const tvVideosDir = path.resolve("public/tv-videos");
+if (fs.existsSync(tvVideosDir)) {
+  const videoFiles = fs
+    .readdirSync(tvVideosDir)
+    .filter((f) => /\.(mp4|webm|mov|m4v)$/i.test(f))
+    .sort((a, b) => a.localeCompare(b));
+  const manifest = {
+    generatedAt,
+    videos: videoFiles.map((file) => ({
+      id: `tv-${file}`,
+      name: file.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " "),
+      videoUrl: `/tv-videos/${encodeURIComponent(file)}`,
+    })),
+  };
+  fs.writeFileSync(path.join(tvVideosDir, "manifest.json"), JSON.stringify(manifest, null, 2));
+  console.log(`TV intro video manifest updated: ${videoFiles.length} videos`);
+}

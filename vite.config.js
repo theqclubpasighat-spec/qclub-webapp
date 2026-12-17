@@ -14,7 +14,7 @@ export default defineConfig(({ command }) => ({
       registerType: 'autoUpdate',
       workbox: {
         cleanupOutdatedCaches: true,
-        globIgnores: ['**/version.json'],
+        globIgnores: ['**/version.json', '**/tv-videos/**'],
         navigateFallbackDenylist: [
           /^\/__checkout-preview(?:\/|$)/,
           /^\/__admin-preview(?:\/|$)/,
