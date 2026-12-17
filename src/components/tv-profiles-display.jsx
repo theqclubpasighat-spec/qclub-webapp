@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
+import { QCLUB_BUILD_VERSION } from "../generated/qclub-build-version";
 
 const STATE_POLL_MS = 30000;
+const VERSION_POLL_MS = 60000;
 
 const CLUB_INTRO_VIDEOS = [
   { id: "intro-george-modi", name: "George Modi", videoUrl: "/tv-videos/george-modi.mp4" },
@@ -51,9 +53,22 @@ export function TvProfilesDisplay({ data }) {
     }
     pull();
     const timer = window.setInterval(pull, STATE_POLL_MS);
+    const versionTimer = window.setInterval(async () => {
+      try {
+        const res = await fetch(`/version.json?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const payload = await res.json().catch(() => null);
+        if (payload?.version && payload.version !== QCLUB_BUILD_VERSION) {
+          window.location.reload();
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    }, VERSION_POLL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      window.clearInterval(versionTimer);
     };
   }, []);
 

@@ -1260,6 +1260,87 @@ function persistWhatsappOptOuts(list) {
           </AdminCollapse>
 
           <AdminCollapse
+            title="TV Intro Videos (/tv-profiles)"
+            subtitle={`${(data.tvIntroVideos || []).length} custom video(s) uploaded • auto-plays with sound on TV`}
+          >
+            <div className="row" style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+              <label className="btn primary" style={{ cursor: "pointer" }}>
+                + Upload Intro Video (.mp4 / .webm / .mov)
+                <input
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                  style={{ display: "none" }}
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    try {
+                      const uploaded = await uploadImageToStorage(file, "tv-intro-videos");
+                      const title = file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ");
+                      const entry = {
+                        id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+                        name: title || "Intro Video",
+                        videoUrl: uploaded.url,
+                        videoPath: uploaded.path || "",
+                        createdAt: new Date().toISOString(),
+                      };
+                      commit({
+                        ...data,
+                        tvIntroVideos: [...(Array.isArray(data.tvIntroVideos) ? data.tvIntroVideos : []), entry],
+                      });
+                    } catch (err) {
+                      console.error(err);
+                      alert(err?.message || "Failed to upload intro video.");
+                    } finally {
+                      e.target.value = "";
+                    }
+                  }}
+                />
+              </label>
+
+              <a className="btn secondary" href="/tv-profiles" target="_blank" rel="noreferrer">
+                Open /tv-profiles TV ↗
+              </a>
+            </div>
+
+            <div className="muted" style={{ marginTop: 10 }}>
+              Uploaded videos automatically appear on <strong>/tv-profiles</strong> within 30 seconds (alongside the 10 built-in club intro videos).
+            </div>
+
+            {(data.tvIntroVideos || []).length > 0 ? (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginTop: 14 }}>
+                {(data.tvIntroVideos || []).map((vid, idx) => (
+                  <div key={vid.id || idx} className="card" style={{ margin: 0, padding: 10 }}>
+                    <video
+                      src={vid.videoUrl}
+                      controls
+                      muted
+                      style={{ width: "100%", height: 130, objectFit: "cover", borderRadius: 8, background: "#000" }}
+                    />
+                    <div className="row between" style={{ marginTop: 8, alignItems: "center", gap: 8 }}>
+                      <span style={{ fontWeight: 700, fontSize: 13, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {vid.name || `Video ${idx + 1}`}
+                      </span>
+                      <button
+                        className="btn danger"
+                        type="button"
+                        onClick={() => {
+                          if (!confirm(`Remove "${vid.name || "this video"}" from /tv-profiles?`)) return;
+                          commit({
+                            ...data,
+                            tvIntroVideos: (data.tvIntroVideos || []).filter((_, i) => i !== idx),
+                          });
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </AdminCollapse>
+
+          <AdminCollapse
             title="WhatsApp Settings"
             subtitle="Local provider settings for MSG91 integration."
           >
