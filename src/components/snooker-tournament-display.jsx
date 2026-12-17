@@ -1098,6 +1098,7 @@ export function TournamentLogisticsPage({ data }) {
       subtitle: "Open full-screen on the 55-inch Hall TV, HDMI monitor, or streaming PC.",
       items: [
         { label: "Tournament TV Display (Both Tables)", sub: "Table 1 & Table 2 live scores, player photos, W-L, HB & upcoming matches", to: displayHref, badge: "MAIN TV" },
+        { label: "Player Intro Videos & Photos TV", sub: "Full-screen continuous TV spotlight of player introduction videos, photos & stats", to: activeTid ? `/tv-profiles?id=${encodeURIComponent(activeTid)}` : "/tv-profiles", badge: "PROFILES TV" },
         { label: "Table 1 TV Display", sub: "Dedicated scoreboard display for Table 1", to: "/snooker/t1/display", badge: "T1 TV" },
         { label: "Table 2 TV Display", sub: "Dedicated scoreboard display for Table 2", to: "/snooker/t2/display", badge: "T2 TV" },
         { label: "Livestream Overlay", sub: "Lower-third broadcast overlay for Facebook / YouTube live", to: overlayHref, badge: "STREAM" },

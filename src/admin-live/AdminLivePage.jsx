@@ -101,6 +101,7 @@ export default function AdminLivePage() {
       {label:"Table 2 TV Display",href:"/snooker/t2/display",note:"Dedicated scoreboard display for Table 2"},
       {label:"Tournament Draw Operator",href:"/tournament-draw",note:"Run cryptographic Draw of Lots & assign T1/T2 matches"},
       {label:"Tournament Draw TV Display",href:"/tournament-draw-display",note:"Full-screen TV broadcast for the Draw of Lots ceremony"},
+      {label:"Player Intro Videos & Photos TV",href:"/tv-profiles",note:"Full-screen TV showcase cycling player intro videos, profile photos & stats"},
       {label:"Tournament Registration",href:"/tournament-register",note:"Register players, upload photos & manage tournament entries"},
       {label:"Livestream Overlay",href:"/tournament/overlay",note:"Clean broadcast overlay for Facebook/YouTube streaming"},
     ]},

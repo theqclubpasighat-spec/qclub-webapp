@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {websitePublicState,websiteActorState,applyWebsitePatch,websiteStateTransport} from '../src/server/security/website-state.js';
 const fixture=()=>({
  admin:{mainPin:'fixture-secret'},club:{name:'Q Club',tickerSpeed:220,contact:{phone1:'public-contact',privateKey:'fixture-secret'},unknownSecret:'fixture-secret'},
- players:[{id:'p1',name:'Player',mobile:'fixture-private',committeeNotes:'fixture-private',snookerWins:2}],
+ players:[{id:'p1',name:'Player',mobile:'fixture-private',committeeNotes:'fixture-private',snookerWins:2,videoUrl:'https://example.com/players/intro.mp4'}],
  tournaments:[{id:'t1',name:'Cup',registrationFee:40,matches:[{id:'m1',p1:'p1',notes:'fixture-private',unknownSecret:'fixture-secret'}]}],
  booking:{tables:[{id:'table1',label:'Snooker',pricePerHour:250,privateKey:'fixture-secret'}],requests:[{id:'booking1',mobile:'fixture-private'}]},
  menuCatalog:{drinks:{title:'Drinks',secret:'fixture-secret',items:[{id:'drink1',name:'Tea',price:20,privateKey:'fixture-secret'}]}},
@@ -17,10 +17,11 @@ test('public snapshot preserves menus, rates and ticker but excludes private fie
  assert.equal(json.includes('fixture-secret'),false);assert.equal(json.includes('fixture-private'),false);
  assert.equal(view.club.tickerSpeed,220);assert.equal(view.menuCatalog.drinks.items[0].price,20);
  assert.equal(view.shopCatalog.items[0].options[0].stock,2);assert.equal(view.booking.tables[0].pricePerHour,250);
+ assert.equal(view.players[0].videoUrl,'https://example.com/players/intro.mp4');
  assert.deepEqual(view.jobSettings.positions,['Assistant']);assert.equal(view.admin,undefined);assert.equal(view.paymentOrders,undefined);
 });
 test('malformed object values in public fields cannot smuggle nested secrets',()=>{
- const state=fixture();state.club.name={secret:'fixture-secret'};state.club.heroSlides=[{secret:'fixture-secret'}];state.players[0].bio={secret:'fixture-secret'};
+ const state=fixture();state.club.name={secret:'fixture-secret'};state.club.heroSlides=[{secret:'fixture-secret'}];state.players[0].bio={secret:'fixture-secret'};state.players[0].videoUrl={secret:'fixture-secret'};
  assert.equal(JSON.stringify(websitePublicState(state)).includes('fixture-secret'),false);
 });
 test('staff and committee cannot fetch applicants, credentials or gateway records',()=>{

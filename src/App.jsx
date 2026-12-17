@@ -105,6 +105,11 @@ const TournamentDrawCeremony = lazyWithReload(() =>
     default: module.TournamentDrawCeremony,
   }))
 );
+const TvProfilesDisplay = lazyWithReload(() =>
+  import("./components/tv-profiles-display.jsx").then((module) => ({
+    default: module.TvProfilesDisplay,
+  }))
+);
 const SnookerMatchScorerPage = lazyWithReload(() =>
   import("./components/snooker-tournament-display.jsx").then((module) => ({
     default: module.SnookerMatchScorerPage,
@@ -2310,6 +2315,7 @@ const scorerOnlyPaths = [
     "/qclubpay",
     "/tvdisplay",
     "/tv-display",
+    "/tv-profiles",
     "/tournament-draw-display",
     "/snooker/t1/display",
     "/snooker/t2/display",
@@ -3875,6 +3881,7 @@ latestDataRef.current = fresh;
   }
 />
 <Route path="/tv-display" element={<Navigate to="/tvdisplay" replace />} />
+<Route path="/tv-profiles" element={<Suspense fallback={<div style={{minHeight:"100vh",background:"#040c08",color:"#f5dc86",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800}}>Loading Player Profiles TV…</div>}><TvProfilesDisplay data={data} activeTournament={activeTournament} /></Suspense>} />
 <Route path="/tournament-draw" element={<Suspense fallback={<div style={{padding:40}}>Loading Draw Ceremony…</div>}><TournamentDrawCeremony data={data} admin={admin} /></Suspense>} />
 <Route path="/tournament-draw-display" element={<Suspense fallback={<div style={{padding:40}}>Loading Draw Display…</div>}><TournamentDrawCeremony data={data} admin={false} displayOnly /></Suspense>} />
 <Route path="/snooker/t1" element={<Suspense fallback={<div style={{padding:40}}>Loading Snooker Scorer…</div>}><SnookerMatchScorerPage tableKey="t1" data={data} admin={admin} staffAdmin={staffAdmin} /></Suspense>} />
@@ -10783,6 +10790,27 @@ committeeNotes: "",
     }
   }
 
+  async function uploadPlayerVideo(id, file) {
+    if (!admin) return alert("Admin only");
+    if (!file) return;
+
+    try {
+      const current = (data.players || []).find((p) => p.id === id);
+      const uploaded = await uploadImageToStorage(file, "players");
+      await deleteStorageObject(current?.videoPath);
+
+      commit({
+        ...data,
+        players: (data.players || []).map((p) =>
+          p.id === id ? { ...p, videoUrl: uploaded.url, videoPath: uploaded.path } : p
+        ),
+      });
+    } catch (err) {
+      console.error(err);
+      alert(err?.message || "Failed to upload player intro video.");
+    }
+  }
+
   function editPlayer(id) {
   if (!admin) return alert("Admin only");
 
@@ -10978,9 +11006,26 @@ committeeNotes: "",
                             type="file"
                             accept="image/*"
                             style={{ display: "none" }}
-                            onChange={(e) =>
-                              uploadPlayerPhoto(player.id, e.target.files?.[0])
-                            }
+                            onChange={(e) => {
+                              uploadPlayerPhoto(player.id, e.target.files?.[0]);
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+
+                        <label
+                          className="btn"
+                          title="Upload player intro profile video (.mp4 / .webm / .gif)"
+                        >
+                          {player.videoUrl ? "🎬 Change Video" : "🎬 Video"}
+                          <input
+                            type="file"
+                            accept="video/mp4,video/webm,image/gif,image/webp"
+                            style={{ display: "none" }}
+                            onChange={(e) => {
+                              uploadPlayerVideo(player.id, e.target.files?.[0]);
+                              e.target.value = "";
+                            }}
                           />
                         </label>
 
