@@ -16,8 +16,8 @@ const PRIVATE={
  COMMITTEE:['reviewHistory'],
 };
 const WRITABLE={
- ADMIN:['club','offers','photos','booking','players','foodPage','hallOfFame','jobSettings','membersPage','memberships','menuCatalog','shopCatalog','tournaments','mediaLibrary','tvIntroVideos','hiddenTvVideoUrls','jobApplications','memberRegistry','foodOrders','archivedFoodOrders','shopReceipts','inventoryItems','speakerAlerts','whatsappJobs','reviewHistory','matchLedger','qChaseActiveGames'],
- STAFF:['booking','foodOrders','archivedFoodOrders','shopReceipts','inventoryItems','speakerAlerts','whatsappJobs','matchLedger','qChaseActiveGames','tvIntroVideos','hiddenTvVideoUrls'],
+ ADMIN:['club','offers','photos','booking','players','foodPage','hallOfFame','jobSettings','membersPage','memberships','menuCatalog','shopCatalog','tournaments','mediaLibrary','tvIntroVideos','hiddenTvVideoUrls','tvChannelMode','jobApplications','memberRegistry','foodOrders','archivedFoodOrders','shopReceipts','inventoryItems','speakerAlerts','whatsappJobs','reviewHistory','matchLedger','qChaseActiveGames'],
+ STAFF:['booking','foodOrders','archivedFoodOrders','shopReceipts','inventoryItems','speakerAlerts','whatsappJobs','matchLedger','qChaseActiveGames','tvIntroVideos','hiddenTvVideoUrls','tvChannelMode'],
  COMMITTEE:['players','reviewHistory'],
 };
 export function websitePublicState(state={}){
@@ -37,6 +37,7 @@ export function websitePublicState(state={}){
  announcements:rows(state.announcements,['id','text','link','createdAt','expiresAt','type']),
  tvIntroVideos:rows(state.tvIntroVideos,['id','name','videoUrl','videoPath','createdAt']),
  hiddenTvVideoUrls:(Array.isArray(state.hiddenTvVideoUrls)?state.hiddenTvVideoUrls:[]).filter(u=>typeof u==='string'),
+ tvChannelMode:['auto','draw','scores','videos'].includes(String(state.tvChannelMode||'auto'))?String(state.tvChannelMode):'auto',
  booking:{tables:rows(state.booking?.tables,TABLE)},
  tournaments:(state.tournaments||[]).map(t=>({...fields(t,['id','name','month','game','format','isCurrent','participantIds','registrationFee','registrationNote','balancedFormatTitle','balancedFormatSubtitle','balancedFormatDescription','createdAt','updatedAt']),matches:rows(t.matches,MATCH)})),
  };

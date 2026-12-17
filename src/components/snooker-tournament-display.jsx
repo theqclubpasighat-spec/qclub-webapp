@@ -1075,10 +1075,11 @@ export function TournamentLivestreamOverlay({ data } = {}) {
   );
 }
 
-export function TournamentLogisticsPage({ data }) {
+export function TournamentLogisticsPage({ data, commit }) {
   const tournaments = data?.tournaments || [];
   const [selectedTid, setSelectedTid] = useState(tournaments[0]?.id || "");
   const activeTid = selectedTid || tournaments[0]?.id || "";
+  const tvChannelMode = String(data?.tvChannelMode || "auto");
   const displayHref = activeTid ? `/tournament/display/${activeTid}` : "/tournament/display";
   const overlayHref = activeTid ? `/tournament/overlay/${activeTid}` : "/tournament/overlay";
   const drawHref = activeTid ? `/tournament-draw?id=${encodeURIComponent(activeTid)}` : "/tournament-draw";
@@ -1097,6 +1098,7 @@ export function TournamentLogisticsPage({ data }) {
       title: "2. TV & Broadcast Displays",
       subtitle: "Open full-screen on the 55-inch Hall TV, HDMI monitor, or streaming PC.",
       items: [
+        { label: "Pro TV Broadcast (All-in-One)", sub: "Permanent Fully Kiosk URL: auto-switches Live Scores, Standings, Draw & Intro Videos", to: "/tv-pro", badge: "PRO TV" },
         { label: "Tournament TV Display (Both Tables)", sub: "Table 1 & Table 2 live scores, player photos, W-L, HB & upcoming matches", to: displayHref, badge: "MAIN TV" },
         { label: "Player Intro Videos & Photos TV", sub: "Full-screen continuous TV spotlight of player introduction videos, photos & stats", to: activeTid ? `/tv-profiles?id=${encodeURIComponent(activeTid)}` : "/tv-profiles", badge: "PROFILES TV" },
         { label: "Table 1 TV Display", sub: "Dedicated scoreboard display for Table 1", to: "/snooker/t1/display", badge: "T1 TV" },
@@ -1143,6 +1145,41 @@ export function TournamentLogisticsPage({ data }) {
             </div>
           ) : null}
         </header>
+
+        {typeof commit === "function" ? (
+          <section style={{ marginTop: 18, padding: 16, borderRadius: 14, border: "1px solid #d9b44a", background: "#0b2418", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <div>
+              <div style={{ fontSize: 12, color: "#d9b44a", fontWeight: 900, letterSpacing: "0.08em" }}>REMOTE TV CHANNEL (/tv-pro) — ZERO REMOTE TYPING</div>
+              <div style={{ fontSize: 13, color: "#c2d4c8", marginTop: 2 }}>Set Fully Kiosk Start URL once to <strong>theqclubpasighat.com/tv-pro</strong>, then switch the TV from here:</div>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {[
+                { id: "auto", label: "📺 Auto (Smart Pro TV)" },
+                { id: "draw", label: "🎰 Draw Ceremony" },
+                { id: "scores", label: "🎱 Live Scores & Stats" },
+                { id: "videos", label: "🎬 Intro Videos" },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => commit({ ...data, tvChannelMode: opt.id })}
+                  style={{
+                    padding: "8px 14px",
+                    borderRadius: 10,
+                    border: tvChannelMode === opt.id ? "2px solid #d9b44a" : "1px solid #355943",
+                    background: tvChannelMode === opt.id ? "#184d31" : "#0a1d14",
+                    color: tvChannelMode === opt.id ? "#fde68a" : "#e2ece6",
+                    fontWeight: 800,
+                    fontSize: 13,
+                    cursor: "pointer",
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : null}
 
         <div style={{ display: "grid", gap: 24, marginTop: 24 }}>
           {sections.map((sec) => (

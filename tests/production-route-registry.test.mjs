@@ -35,7 +35,7 @@ const documented = [...new Set(
 )].sort();
 
 test("production route registry covers every named client route and CMS deep link", () => {
-  assert.equal(actual.length, 135);
+  assert.equal(actual.length, 136);
   assert.deepEqual(documented, actual);
 });
 

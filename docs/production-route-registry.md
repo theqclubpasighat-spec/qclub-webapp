@@ -161,7 +161,8 @@ Purpose: authoritative map of every named client-side Q Club route after the V2 
 | `/tournament/display/:tournamentId` | Tournament Display | Display | Hidden | Canonical | Tournament-wide live TV display |
 | `/tournament/overlay` | Tournament Display | Display | Hidden | Canonical | Livestream lower-third broadcast overlay (auto-selects active tournament) |
 | `/tournament/overlay/:tournamentId` | Tournament Display | Display | Hidden | Canonical | Livestream lower-third broadcast overlay |
-| `/tv-profiles` | Tournament Display | Display | Hidden | Canonical | Full-screen TV spotlight cycling player intro videos, profile photos & stats |
+| `/tv-profiles` | Tournament Display | Display | Hidden | Canonical | Full-screen TV spotlight cycling player intro videos with sound |
+| `/tv-pro` | Tournament Display | Display | Hidden | Canonical | All-in-one Fully Kiosk Pro TV Broadcast (auto-switches live scores, stats, draw & intro videos) |
 
 ## Intentionally retired donor routes
 

@@ -110,6 +110,11 @@ const TvProfilesDisplay = lazyWithReload(() =>
     default: module.TvProfilesDisplay,
   }))
 );
+const TvProBroadcastPage = lazyWithReload(() =>
+  import("./components/tv-pro-broadcast.jsx").then((module) => ({
+    default: module.TvProBroadcastPage,
+  }))
+);
 const SnookerMatchScorerPage = lazyWithReload(() =>
   import("./components/snooker-tournament-display.jsx").then((module) => ({
     default: module.SnookerMatchScorerPage,
@@ -990,6 +995,7 @@ committeeNotes: "",
         foodOrders: [],
     tvIntroVideos: [],
     hiddenTvVideoUrls: [],
+    tvChannelMode: "auto",
     jobApplications: [],
     jobSettings: {
   acceptingApplications: true,
@@ -1253,6 +1259,7 @@ committeeNotes: String(p?.committeeNotes || ""),
 foodOrders: Array.isArray(src.foodOrders) ? src.foodOrders : base.foodOrders,
 tvIntroVideos: Array.isArray(src.tvIntroVideos) ? src.tvIntroVideos : base.tvIntroVideos,
 hiddenTvVideoUrls: Array.isArray(src.hiddenTvVideoUrls) ? src.hiddenTvVideoUrls : base.hiddenTvVideoUrls,
+tvChannelMode: typeof src.tvChannelMode === "string" ? src.tvChannelMode : base.tvChannelMode,
 jobApplications: Array.isArray(src.jobApplications) ? src.jobApplications : base.jobApplications,
 jobSettings: {
   ...base.jobSettings,
@@ -1515,6 +1522,7 @@ function protectOperationalCollections(currentState, nextState) {
     hallOfFame: Array.isArray(next.hallOfFame) ? next.hallOfFame : [],
     tvIntroVideos: Array.isArray(next.tvIntroVideos) ? next.tvIntroVideos : [],
     hiddenTvVideoUrls: Array.isArray(next.hiddenTvVideoUrls) ? next.hiddenTvVideoUrls : [],
+    tvChannelMode: typeof next.tvChannelMode === "string" ? next.tvChannelMode : "auto",
     jobApplications: Array.isArray(next.jobApplications) ? next.jobApplications : [],
 
     shopCatalog: {
@@ -3888,13 +3896,14 @@ latestDataRef.current = fresh;
 />
 <Route path="/tv-display" element={<Navigate to="/tvdisplay" replace />} />
 <Route path="/tv-profiles" element={<Suspense fallback={<div style={{minHeight:"100vh",background:"#040c08",color:"#f5dc86",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800}}>Loading Player Profiles TV…</div>}><TvProfilesDisplay data={data} activeTournament={activeTournament} /></Suspense>} />
+<Route path="/tv-pro" element={<Suspense fallback={<div style={{minHeight:"100vh",background:"#040c08",color:"#f5dc86",display:"flex",alignItems:"center",justifyContent:"center",fontWeight:800}}>Loading Pro TV Broadcast…</div>}><TvProBroadcastPage data={data} activeTournament={activeTournament} /></Suspense>} />
 <Route path="/tournament-draw" element={<Suspense fallback={<div style={{padding:40}}>Loading Draw Ceremony…</div>}><TournamentDrawCeremony data={data} admin={admin} /></Suspense>} />
 <Route path="/tournament-draw-display" element={<Suspense fallback={<div style={{padding:40}}>Loading Draw Display…</div>}><TournamentDrawCeremony data={data} admin={false} displayOnly /></Suspense>} />
 <Route path="/snooker/t1" element={<Suspense fallback={<div style={{padding:40}}>Loading Snooker Scorer…</div>}><SnookerMatchScorerPage tableKey="t1" data={data} admin={admin} staffAdmin={staffAdmin} /></Suspense>} />
 <Route path="/snooker/t2" element={<Suspense fallback={<div style={{padding:40}}>Loading Snooker Scorer…</div>}><SnookerMatchScorerPage tableKey="t2" data={data} admin={admin} staffAdmin={staffAdmin} /></Suspense>} />
 <Route path="/snooker/t1/display" element={<Suspense fallback={<div style={{padding:40}}>Loading Table 1 Scoreboard…</div>}><SnookerTableDisplayPage tableKey="t1" /></Suspense>} />
 <Route path="/snooker/t2/display" element={<Suspense fallback={<div style={{padding:40}}>Loading Table 2 Scoreboard…</div>}><SnookerTableDisplayPage tableKey="t2" /></Suspense>} />
-<Route path="/tournament-logistics" element={<Suspense fallback={<div style={{padding:40}}>Loading Tournament Logistics…</div>}><TournamentLogisticsPage data={data} /></Suspense>} />
+<Route path="/tournament-logistics" element={<Suspense fallback={<div style={{padding:40}}>Loading Tournament Logistics…</div>}><TournamentLogisticsPage data={data} commit={commit} /></Suspense>} />
 <Route path="/snooker/commentary" element={<Suspense fallback={<div style={{padding:40}}>Loading AI Commentary Control Room…</div>}><CommentaryControlRoomPage data={data} admin={admin} staffAdmin={staffAdmin} /></Suspense>} />
 <Route path="/tournament/display" element={<Suspense fallback={<div style={{padding:40}}>Loading Tournament Display…</div>}><TournamentLiveDisplayPage data={data} /></Suspense>} />
 <Route path="/tournament/display/:tournamentId" element={<Suspense fallback={<div style={{padding:40}}>Loading Tournament Display…</div>}><TournamentLiveDisplayPage data={data} /></Suspense>} />
