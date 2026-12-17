@@ -794,6 +794,7 @@ export function TVMode({ data, activeTournament, players, admin, staffAdmin, com
                 ))}
               </select>
               <a className="btn" href={tvTournament ? `/fixtures?id=${tvTournament.id}` : "/fixtures"}>Fixtures Manager</a>
+              <a className="btn" href={tvTournament ? `/tv-profiles?id=${tvTournament.id}` : "/tv-profiles"} target="_blank" rel="noopener noreferrer">Player Profiles TV</a>
               <a className="btn primary" href={tvTournament ? `/tvdisplay?id=${tvTournament.id}` : "/tvdisplay"} target="_blank" rel="noopener noreferrer">Open TV Display</a>
             </div>
           ) : null
