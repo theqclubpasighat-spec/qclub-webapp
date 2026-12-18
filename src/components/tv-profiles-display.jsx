@@ -33,6 +33,7 @@ export function TvProfilesDisplay({ data }) {
 
   const videoRefs = [useRef(null), useRef(null)];
   const advancingRef = useRef(false);
+  const prerollingRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -116,10 +117,11 @@ export function TvProfilesDisplay({ data }) {
   const activeUrl = activeItem?.videoUrl || "";
   const nextUrl = playlist.length > 1 ? playlist[nextIndex]?.videoUrl || "" : "";
 
-  // Sync active slot immediately; preload the back slot after the 450ms crossfade finishes
+  // Sync active slot immediately; preload + warm the back slot after the 500ms crossfade finishes
   // so the outgoing video fades out smoothly before its src is replaced.
   useEffect(() => {
     if (!activeUrl) return;
+    prerollingRef.current = false;
     setSlotUrls((prev) => {
       if (prev[activeSlot] === activeUrl) return prev;
       const copy = [...prev];
@@ -142,22 +144,28 @@ export function TvProfilesDisplay({ data }) {
         copy[backSlot] = nextUrl;
         return copy;
       });
-    }, 500);
+      if (nextUrl) {
+        // Warm HTTP cache in the background so Android TV has the full MP4 ready locally.
+        fetch(nextUrl, { cache: "force-cache" }).catch(() => {});
+      }
+    }, 520);
     return () => window.clearTimeout(timer);
   }, [activeSlot, activeUrl, nextUrl]);
 
   const goNext = useCallback(() => {
     if (playlist.length <= 1 || advancingRef.current) return;
     advancingRef.current = true;
+    prerollingRef.current = false;
     const nextSlot = 1 - activeSlot;
     const nextEl = videoRefs[nextSlot].current;
     if (nextEl && nextUrl) {
       try {
-        nextEl.currentTime = 0;
         nextEl.muted = muted;
         nextEl.volume = 1;
-        const p = nextEl.play();
-        if (p && typeof p.catch === "function") p.catch(() => {});
+        if (nextEl.paused) {
+          const p = nextEl.play();
+          if (p && typeof p.catch === "function") p.catch(() => {});
+        }
       } catch {
         // Fallback handled by activeSlot effect
       }
@@ -166,8 +174,28 @@ export function TvProfilesDisplay({ data }) {
     setActiveIndex((prev) => (prev + 1) % playlist.length);
     window.setTimeout(() => {
       advancingRef.current = false;
-    }, 600);
+    }, 650);
   }, [playlist.length, activeSlot, nextUrl, muted]);
+
+  const startPreroll = useCallback(() => {
+    if (playlist.length <= 1 || prerollingRef.current || advancingRef.current) return;
+    const nextSlot = 1 - activeSlot;
+    const nextEl = videoRefs[nextSlot].current;
+    if (!nextEl || !nextUrl) return;
+    prerollingRef.current = true;
+    try {
+      nextEl.muted = true; // Stay silent while hidden behind frontSlot until decoder is moving
+      nextEl.volume = 1;
+      const p = nextEl.play();
+      if (p && typeof p.catch === "function") {
+        p.catch(() => {
+          prerollingRef.current = false;
+        });
+      }
+    } catch {
+      prerollingRef.current = false;
+    }
+  }, [playlist.length, activeSlot, nextUrl]);
 
   const goPrev = useCallback(() => {
     if (playlist.length <= 1 || advancingRef.current) return;
@@ -265,17 +293,31 @@ export function TvProfilesDisplay({ data }) {
             playsInline
             loop={playlist.length === 1 && isActive}
             onTimeUpdate={
-              isActive && playlist.length > 1
+              playlist.length > 1
                 ? (e) => {
                     const el = e.currentTarget;
-                    const backEl = videoRefs[1 - slot].current;
-                    if (
-                      !advancingRef.current &&
-                      el.duration > 1 &&
-                      el.currentTime >= el.duration - 0.35 &&
-                      backEl &&
-                      backEl.readyState >= 2
-                    ) {
+                    if (isActive) {
+                      // Start pre-rolling the hidden back deck ~0.85s before the end so its hardware
+                      // decoder is already moving before we reveal it.
+                      if (
+                        !advancingRef.current &&
+                        !prerollingRef.current &&
+                        el.duration > 1.2 &&
+                        el.currentTime >= el.duration - 0.85
+                      ) {
+                        startPreroll();
+                      }
+                    } else if (prerollingRef.current && !advancingRef.current && el.currentTime > 0.02) {
+                      // Back deck has decoded & advanced past frame 0 — flip & crossfade now!
+                      goNext();
+                    }
+                  }
+                : undefined
+            }
+            onPlaying={
+              !isActive && playlist.length > 1
+                ? () => {
+                    if (prerollingRef.current && !advancingRef.current) {
                       goNext();
                     }
                   }
@@ -293,7 +335,7 @@ export function TvProfilesDisplay({ data }) {
               background: "#000000",
               opacity: isActive ? 1 : 0,
               zIndex: isActive ? 2 : 1,
-              transition: "opacity 450ms ease-in-out",
+              transition: "opacity 500ms ease-in-out",
               pointerEvents: isActive ? "auto" : "none",
             }}
           />
