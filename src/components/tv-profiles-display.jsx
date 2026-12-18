@@ -26,10 +26,13 @@ export function TvProfilesDisplay({ data }) {
   const [liveState, setLiveState] = useState(null);
   const [manifestVideos, setManifestVideos] = useState([]);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [activeSlot, setActiveSlot] = useState(0); // 0 or 1 (dual-deck seamless crossfade)
+  const [slotUrls, setSlotUrls] = useState(["", ""]);
   const [muted, setMuted] = useState(forceMute);
   const [needsTapForSound, setNeedsTapForSound] = useState(false);
 
-  const videoRef = useRef(null);
+  const videoRefs = [useRef(null), useRef(null)];
+  const advancingRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -109,20 +112,84 @@ export function TvProfilesDisplay({ data }) {
 
   const safeIndex = playlist.length ? activeIndex % playlist.length : 0;
   const activeItem = playlist[safeIndex] || null;
+  const nextIndex = playlist.length > 1 ? (safeIndex + 1) % playlist.length : safeIndex;
+  const activeUrl = activeItem?.videoUrl || "";
+  const nextUrl = playlist.length > 1 ? playlist[nextIndex]?.videoUrl || "" : "";
+
+  // Sync active slot immediately; preload the back slot after the 450ms crossfade finishes
+  // so the outgoing video fades out smoothly before its src is replaced.
+  useEffect(() => {
+    if (!activeUrl) return;
+    setSlotUrls((prev) => {
+      if (prev[activeSlot] === activeUrl) return prev;
+      const copy = [...prev];
+      copy[activeSlot] = activeUrl;
+      return copy;
+    });
+    const backSlot = 1 - activeSlot;
+    const timer = window.setTimeout(() => {
+      const backEl = videoRefs[backSlot].current;
+      if (backEl) {
+        try {
+          backEl.pause();
+        } catch {
+          // Ignore pause errors
+        }
+      }
+      setSlotUrls((prev) => {
+        if (prev[backSlot] === nextUrl) return prev;
+        const copy = [...prev];
+        copy[backSlot] = nextUrl;
+        return copy;
+      });
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [activeSlot, activeUrl, nextUrl]);
 
   const goNext = useCallback(() => {
-    if (playlist.length <= 1) return;
+    if (playlist.length <= 1 || advancingRef.current) return;
+    advancingRef.current = true;
+    const nextSlot = 1 - activeSlot;
+    const nextEl = videoRefs[nextSlot].current;
+    if (nextEl && nextUrl) {
+      try {
+        nextEl.currentTime = 0;
+        nextEl.muted = muted;
+        nextEl.volume = 1;
+        const p = nextEl.play();
+        if (p && typeof p.catch === "function") p.catch(() => {});
+      } catch {
+        // Fallback handled by activeSlot effect
+      }
+    }
+    setActiveSlot(nextSlot);
     setActiveIndex((prev) => (prev + 1) % playlist.length);
-  }, [playlist.length]);
+    window.setTimeout(() => {
+      advancingRef.current = false;
+    }, 600);
+  }, [playlist.length, activeSlot, nextUrl, muted]);
 
   const goPrev = useCallback(() => {
-    if (playlist.length <= 1) return;
-    setActiveIndex((prev) => (prev - 1 + playlist.length) % playlist.length);
-  }, [playlist.length]);
+    if (playlist.length <= 1 || advancingRef.current) return;
+    advancingRef.current = true;
+    const prevIdx = (safeIndex - 1 + playlist.length) % playlist.length;
+    const prevUrl = playlist[prevIdx]?.videoUrl || "";
+    const nextSlot = 1 - activeSlot;
+    setSlotUrls((prev) => {
+      const copy = [...prev];
+      copy[nextSlot] = prevUrl;
+      return copy;
+    });
+    setActiveSlot(nextSlot);
+    setActiveIndex(prevIdx);
+    window.setTimeout(() => {
+      advancingRef.current = false;
+    }, 600);
+  }, [playlist, safeIndex, activeSlot]);
 
   const unlockSound = useCallback(() => {
     if (forceMute) return;
-    const el = videoRef.current;
+    const el = videoRefs[activeSlot].current;
     setMuted(false);
     setNeedsTapForSound(false);
     if (el) {
@@ -130,13 +197,14 @@ export function TvProfilesDisplay({ data }) {
       el.volume = 1;
       if (el.paused) el.play().catch(() => {});
     }
-  }, [forceMute]);
+  }, [forceMute, activeSlot]);
 
-  // Attempt unmuted playback automatically; if browser blocks unmuted autoplay on cold load,
+  // Attempt unmuted playback automatically on the active deck; if browser blocks unmuted autoplay on cold load,
   // start muted briefly and unlock full sound on the very first click/tap/remote-OK press.
   useEffect(() => {
-    const el = videoRef.current;
-    if (!el || !activeItem?.videoUrl) return;
+    const el = videoRefs[activeSlot].current;
+    const currentUrl = slotUrls[activeSlot];
+    if (!el || !currentUrl) return;
     el.muted = muted;
     el.volume = 1;
     const p = el.play();
@@ -150,7 +218,7 @@ export function TvProfilesDisplay({ data }) {
         }
       });
     }
-  }, [activeItem?.videoUrl, muted]);
+  }, [activeSlot, slotUrls, muted]);
 
   useEffect(() => {
     if (!needsTapForSound) return;
@@ -182,26 +250,55 @@ export function TvProfilesDisplay({ data }) {
         fontFamily: "Inter, system-ui, sans-serif",
       }}
     >
-      {activeItem ? (
-        <video
-          ref={videoRef}
-          key={activeItem.videoUrl}
-          src={activeItem.videoUrl}
-          autoPlay
-          muted={muted}
-          playsInline
-          loop={playlist.length === 1}
-          onEnded={goNext}
-          onError={goNext}
-          style={{
-            width: "100%",
-            height: "100%",
-            objectFit: "contain",
-            display: "block",
-            background: "#000000",
-          }}
-        />
-      ) : null}
+      {[0, 1].map((slot) => {
+        const isActive = slot === activeSlot;
+        const src = slotUrls[slot];
+        if (!src) return null;
+        return (
+          <video
+            key={slot}
+            ref={videoRefs[slot]}
+            src={src}
+            preload="auto"
+            autoPlay={isActive}
+            muted={isActive ? muted : true}
+            playsInline
+            loop={playlist.length === 1 && isActive}
+            onTimeUpdate={
+              isActive && playlist.length > 1
+                ? (e) => {
+                    const el = e.currentTarget;
+                    const backEl = videoRefs[1 - slot].current;
+                    if (
+                      !advancingRef.current &&
+                      el.duration > 1 &&
+                      el.currentTime >= el.duration - 0.35 &&
+                      backEl &&
+                      backEl.readyState >= 2
+                    ) {
+                      goNext();
+                    }
+                  }
+                : undefined
+            }
+            onEnded={isActive ? goNext : undefined}
+            onError={isActive ? goNext : undefined}
+            style={{
+              position: "absolute",
+              inset: 0,
+              width: "100%",
+              height: "100%",
+              objectFit: "contain",
+              display: "block",
+              background: "#000000",
+              opacity: isActive ? 1 : 0,
+              zIndex: isActive ? 2 : 1,
+              transition: "opacity 450ms ease-in-out",
+              pointerEvents: isActive ? "auto" : "none",
+            }}
+          />
+        );
+      })}
 
       {/* Minimalist Top Bar: Small Home button + The Q Club Pasighat */}
       <div
