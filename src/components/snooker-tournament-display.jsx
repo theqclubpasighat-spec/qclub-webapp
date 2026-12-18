@@ -852,7 +852,7 @@ export function TournamentLiveDisplayPage({ data } = {}) {
     const fl = s?.framesLost ?? 0;
     const hb = Math.max(Number(matchHb || 0), Number(s?.highestBreak || 0));
     return (
-      <div style={{ fontSize: 12, color: "#c2d4c8", marginTop: 4, lineHeight: 1.4 }}>
+      <div style={{ fontSize: 14, color: "#c2d4c8", marginTop: 6, lineHeight: 1.45 }}>
         <div>W: <strong style={{ color: "#7df0ad" }}>{won}</strong> • L: <strong style={{ color: "#fca5a5" }}>{lost}</strong></div>
         <div>Frames: {fw}-{fl} • HB: <strong style={{ color: "#f2d16b" }}>{hb}</strong></div>
       </div>
@@ -860,14 +860,14 @@ export function TournamentLiveDisplayPage({ data } = {}) {
   }
 
   return (
-    <main style={{ minHeight: "100vh", background: "#050f0a", color: "#f7fbf8", padding: 28, fontFamily: "Inter, system-ui, sans-serif" }}>
-      <div style={{ maxWidth: 1440, margin: "0 auto" }}>
-        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "2px solid #d9b44a", paddingBottom: 14 }}>
+    <main style={{ minHeight: "100vh", background: "#050f0a", color: "#f7fbf8", padding: "18px 26px", fontFamily: "Inter, system-ui, sans-serif", boxSizing: "border-box" }}>
+      <div style={{ width: "100%", margin: "0 auto" }}>
+        <header style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "2px solid #d9b44a", paddingBottom: 12 }}>
           <div>
-            <div style={{ color: "#d9b44a", fontWeight: 900 }}>{payload?.tournament?.venue || "The Q Club Pasighat"} • LIVE 2-TABLE TOURNAMENT TV</div>
-            <h1 style={{ margin: 0, fontSize: 36 }}>{payload?.tournament?.name || tournamentId}</h1>
+            <div style={{ color: "#d9b44a", fontWeight: 900, fontSize: 15, letterSpacing: "0.08em" }}>{payload?.tournament?.venue || "The Q Club Pasighat"} • LIVE 2-TABLE TOURNAMENT TV</div>
+            <h1 style={{ margin: "2px 0 0", fontSize: "clamp(28px, 2.4vw, 42px)" }}>{payload?.tournament?.name || tournamentId}</h1>
           </div>
-          <div style={{ fontWeight: 800, color: connected ? "#7df0ad" : "#ff8c8c" }}>
+          <div style={{ fontWeight: 900, fontSize: 18, color: connected ? "#7df0ad" : "#ff8c8c" }}>
             {connected ? "● LIVE" : "○ RECONNECTING"}
           </div>
         </header>
@@ -875,72 +875,72 @@ export function TournamentLiveDisplayPage({ data } = {}) {
         <CommentaryCaptionBanner />
 
         {/* Dual-Table Live Scoreboard (Table 1 & Table 2) */}
-        <section style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18, marginTop: 20 }}>
+        <section style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 22, marginTop: 18 }}>
           {[
             { key: "t1", tbl: "T1", label: "TABLE 1 • LIBERWIN 12×6", m: t1 },
             { key: "t2", tbl: "T2", label: "TABLE 2 • WIRAKA 777 12×6", m: t2 },
           ].map(({ key, tbl, label, m }) => {
             const nextForTable = (payload?.upcomingFixtures || []).find((f) => (f.tableNumber || "T1") === tbl);
             return (
-            <div key={key} style={{ padding: 20, borderRadius: 16, border: m?.player1 ? "2px solid #d9b44a" : "1px solid #294735", background: "#0a1d14" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                <span style={{ color: "#d9b44a", fontWeight: 900, fontSize: 13 }}>{label}</span>
-                <span style={{ fontSize: 12, color: m?.player1 ? "#7df0ad" : "#9fb3a6", fontWeight: 800 }}>
+            <div key={key} style={{ padding: "24px 28px", borderRadius: 20, border: m?.player1 ? "2px solid #d9b44a" : "1px solid #294735", background: "#0a1d14" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+                <span style={{ color: "#d9b44a", fontWeight: 900, fontSize: 16, letterSpacing: "0.06em" }}>{label}</span>
+                <span style={{ fontSize: 14, color: m?.player1 ? "#7df0ad" : "#9fb3a6", fontWeight: 800 }}>
                   {m?.player1 ? `FRAME ${m.currentFrame || 1} • BEST OF ${m.bestOfFrames || 3}` : nextForTable ? "NEXT UP" : "STANDBY"}
                 </span>
               </div>
               {m?.player1 ? (
-                <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 12 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 16 }}>
                   <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
-                    <PlayerAvatar name={m.player1.name} photoUrl={m.player1.photoUrl} size={68} />
-                    <div style={{ fontSize: 20, fontWeight: 900, marginTop: 6 }}>{m.player1.name}</div>
-                    <div style={{ fontSize: 52, fontWeight: 950, color: "#f2d16b", lineHeight: 1.05 }}>{m.player1.score ?? 0}</div>
-                    <div style={{ fontSize: 12, color: "#7df0ad", fontWeight: 800 }}>Match Frames: {m.player1.frames ?? 0}</div>
+                    <PlayerAvatar name={m.player1.name} photoUrl={m.player1.photoUrl} size={88} />
+                    <div style={{ fontSize: "clamp(22px, 1.8vw, 32px)", fontWeight: 900, marginTop: 8 }}>{m.player1.name}</div>
+                    <div style={{ fontSize: "clamp(60px, 5vw, 92px)", fontWeight: 950, color: "#f2d16b", lineHeight: 1.02 }}>{m.player1.score ?? 0}</div>
+                    <div style={{ fontSize: 15, color: "#7df0ad", fontWeight: 800 }}>Match Frames: {m.player1.frames ?? 0}</div>
                     {renderStatsSubline(m.player1.id, m.player1.frames, m.player1.highestBreak)}
                   </div>
-                  <div style={{ textAlign: "center" }}>
-                    <div style={{ fontSize: 11, color: "#7df0ad", fontWeight: 800 }}>BREAK</div>
-                    <div style={{ fontSize: 32, fontWeight: 950 }}>{m.currentBreak ?? 0}</div>
+                  <div style={{ textAlign: "center", padding: "12px 18px", borderRadius: 16, background: "#0e2b1d", border: "1px solid #2e6045" }}>
+                    <div style={{ fontSize: 13, color: "#7df0ad", fontWeight: 800, letterSpacing: "0.08em" }}>BREAK</div>
+                    <div style={{ fontSize: "clamp(36px, 3vw, 54px)", fontWeight: 950 }}>{m.currentBreak ?? 0}</div>
                   </div>
                   <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
-                    <PlayerAvatar name={m.player2?.name} photoUrl={m.player2?.photoUrl} size={68} />
-                    <div style={{ fontSize: 20, fontWeight: 900, marginTop: 6 }}>{m.player2?.name}</div>
-                    <div style={{ fontSize: 52, fontWeight: 950, color: "#f2d16b", lineHeight: 1.05 }}>{m.player2?.score ?? 0}</div>
-                    <div style={{ fontSize: 12, color: "#7df0ad", fontWeight: 800 }}>Match Frames: {m.player2?.frames ?? 0}</div>
+                    <PlayerAvatar name={m.player2?.name} photoUrl={m.player2?.photoUrl} size={88} />
+                    <div style={{ fontSize: "clamp(22px, 1.8vw, 32px)", fontWeight: 900, marginTop: 8 }}>{m.player2?.name}</div>
+                    <div style={{ fontSize: "clamp(60px, 5vw, 92px)", fontWeight: 950, color: "#f2d16b", lineHeight: 1.02 }}>{m.player2?.score ?? 0}</div>
+                    <div style={{ fontSize: 15, color: "#7df0ad", fontWeight: 800 }}>Match Frames: {m.player2?.frames ?? 0}</div>
                     {renderStatsSubline(m.player2?.id, m.player2?.frames, m.player2?.highestBreak)}
                   </div>
                 </div>
               ) : nextForTable ? (
-                <div style={{ display: "flex", justifyContent: "space-around", alignItems: "center", padding: "12px 0", gap: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-around", alignItems: "center", padding: "20px 0", gap: 12 }}>
                   <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
-                    <PlayerAvatar name={nextForTable.player1Name} photoUrl={nextForTable.player1Photo} size={60} />
-                    <strong style={{ marginTop: 6, fontSize: 17 }}>{nextForTable.player1Name}</strong>
+                    <PlayerAvatar name={nextForTable.player1Name} photoUrl={nextForTable.player1Photo} size={78} />
+                    <strong style={{ marginTop: 8, fontSize: "clamp(20px, 1.6vw, 26px)" }}>{nextForTable.player1Name}</strong>
                     {renderStatsSubline(nextForTable.player1Id, 0, 0)}
                   </div>
-                  <strong style={{ color: "#f2d16b", fontSize: 22 }}>VS</strong>
+                  <strong style={{ color: "#f2d16b", fontSize: 28 }}>VS</strong>
                   <div style={{ textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center" }}>
-                    <PlayerAvatar name={nextForTable.player2Name} photoUrl={nextForTable.player2Photo} size={60} />
-                    <strong style={{ marginTop: 6, fontSize: 17 }}>{nextForTable.player2Name}</strong>
+                    <PlayerAvatar name={nextForTable.player2Name} photoUrl={nextForTable.player2Photo} size={78} />
+                    <strong style={{ marginTop: 8, fontSize: "clamp(20px, 1.6vw, 26px)" }}>{nextForTable.player2Name}</strong>
                     {renderStatsSubline(nextForTable.player2Id, 0, 0)}
                   </div>
                 </div>
               ) : (
-                <div style={{ padding: "24px 0", textAlign: "center", color: "#9fb3a6" }}>Ready for next match</div>
+                <div style={{ padding: "36px 0", textAlign: "center", color: "#9fb3a6", fontSize: 18 }}>Ready for next match</div>
               )}
             </div>
             );
           })}
         </section>
 
-        <section style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 20, marginTop: 20 }}>
-          <div style={{ padding: 18, borderRadius: 16, border: "1px solid #294735", background: "#0a1d14" }}>
-            <h2 style={{ marginTop: 0, color: "#d9b44a" }}>Group Standings & Player Leaderboard</h2>
+        <section style={{ display: "grid", gridTemplateColumns: "1.8fr 1fr", gap: 22, marginTop: 22 }}>
+          <div style={{ padding: "22px 26px", borderRadius: 20, border: "1px solid #294735", background: "#0a1d14" }}>
+            <h2 style={{ marginTop: 0, color: "#d9b44a", fontSize: 22 }}>Group Standings & Player Leaderboard</h2>
             {(payload?.groupStandings || []).length > 0 ? (
               <div style={{ display: "grid", gap: 16 }}>
                 {payload.groupStandings.map((g) => (
                   <div key={g.groupName}>
-                    <div style={{ fontWeight: 800, color: "#7df0ad", marginBottom: 6 }}>{g.groupName}</div>
-                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
+                    <div style={{ fontWeight: 800, color: "#7df0ad", marginBottom: 8, fontSize: 16 }}>{g.groupName}</div>
+                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 16 }}>
                       <thead>
                         <tr style={{ textAlign: "left", borderBottom: "1px solid #294735", color: "#9fb3a6" }}>
                           <th>#</th><th>Player</th><th>P</th><th>W</th><th>L</th><th>FW</th><th>FL</th><th>Diff</th><th>Pts</th><th>HB</th>

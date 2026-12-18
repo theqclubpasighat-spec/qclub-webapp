@@ -2330,6 +2330,7 @@ const scorerOnlyPaths = [
     "/tvdisplay",
     "/tv-display",
     "/tv-profiles",
+    "/tv-pro",
     "/tournament-draw-display",
     "/snooker/t1/display",
     "/snooker/t2/display",
