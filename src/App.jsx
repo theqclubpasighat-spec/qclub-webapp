@@ -6908,6 +6908,70 @@ saveShopItems(
     }
   }
 
+  function deleteShopItemImageByUrl(itemId, imageUrl) {
+    if (!admin) return alert("Main admin only");
+
+    const current = normalizedShopItems.find((x) => x.id === itemId);
+    if (!current) return;
+
+    const targetUrl = String(imageUrl || "").trim();
+    if (!targetUrl) return;
+
+    const gallery = getGalleryImages(current, false);
+    const inMainGallery = gallery.some((img) => String(img).trim() === targetUrl);
+
+    if (!inMainGallery) {
+      // Check if the image belongs to a product option
+      const hasOptionMatch =
+        Array.isArray(current.options) &&
+        current.options.some((opt) => String(opt?.img || "").trim() === targetUrl);
+      if (!hasOptionMatch) return;
+      if (!confirm("Delete this option image?")) return;
+      saveShopItems(
+        normalizedShopItems.map((x) =>
+          x.id === itemId
+            ? {
+                ...x,
+                options: Array.isArray(x.options)
+                  ? x.options.map((opt) =>
+                      String(opt?.img || "").trim() === targetUrl ? { ...opt, img: "" } : opt
+                    )
+                  : [],
+              }
+            : x
+        )
+      );
+      setSelectedImageIndex((prev) => ({ ...prev, [itemId]: 0 }));
+      return;
+    }
+
+    const confirmed = confirm(
+      gallery.length <= 1 ? "Delete the last image for this item?" : "Delete this image?"
+    );
+    if (!confirmed) return;
+
+    const nextImages = gallery.filter((img) => String(img).trim() !== targetUrl);
+    const nextMainImg =
+      String(current.img || "").trim() === targetUrl ? nextImages[0] || "" : current.img;
+
+    saveShopItems(
+      normalizedShopItems.map((x) =>
+        x.id === itemId
+          ? {
+              ...x,
+              img: nextMainImg,
+              images: nextImages,
+            }
+          : x
+      )
+    );
+
+    setSelectedImageIndex((prev) => ({
+      ...prev,
+      [itemId]: Math.max(0, Math.min(safeNum(prev[itemId], 0), nextImages.length - 1)),
+    }));
+  }
+
   function deleteCurrentShopItemImage(itemId) {
     if (!admin) return alert("Main admin only");
 
@@ -7484,14 +7548,64 @@ saveShopItems(
               <div className="shopDetailLayout">
                 <div>
                   <button className="shopDetailMainImageButton" type="button" onClick={() => openLightbox(item, currentImageIndex)}><img src={currentImage} alt={item.name} className="shopDetailMainImage" /></button>
-                  {galleryImages.length > 1 ? <div className="shopGalleryThumbRow">{galleryImages.map((src,index)=><button key={src+index} type="button" className="shopGalleryThumbBtn" onClick={()=>setItemImageIndex(item.id,index)}><img src={src} alt={`${item.name} ${index+1}`} /></button>)}</div> : null}
+                  {galleryImages.length > 1 || (admin && galleryImages.length > 0) ? (
+                    <div className="shopGalleryThumbRow">
+                      {galleryImages.map((src, index) => (
+                        <div
+                          key={src + index}
+                          style={{ position: "relative", display: "inline-flex" }}
+                        >
+                          <button
+                            type="button"
+                            className={`shopGalleryThumbBtn${index === currentImageIndex ? " active" : ""}`}
+                            onClick={() => setItemImageIndex(item.id, index)}
+                          >
+                            <img src={src} alt={`${item.name} ${index + 1}`} />
+                          </button>
+                          {admin ? (
+                            <button
+                              type="button"
+                              aria-label={`Delete image ${index + 1}`}
+                              title="Delete this image"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                deleteShopItemImageByUrl(item.id, src);
+                              }}
+                              style={{
+                                position: "absolute",
+                                top: -6,
+                                right: -6,
+                                width: 20,
+                                height: 20,
+                                borderRadius: "999px",
+                                border: "1px solid rgba(255,255,255,0.35)",
+                                background: "#c93b3b",
+                                color: "#ffffff",
+                                fontSize: 11,
+                                fontWeight: 800,
+                                lineHeight: 1,
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                cursor: "pointer",
+                                padding: 0,
+                                zIndex: 2,
+                              }}
+                            >
+                              ✕
+                            </button>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
                 <div className="shopDetailInfo">
                   <div className="row" style={{justifyContent:"space-between",gap:10}}><h2>{item.name}</h2>{item.badge ? <span className="badge">{item.badge}</span> : null}</div>
                   <p className="muted">{item.desc}</p>
                   {itemHasOptions(item) ? <div className="shopDetailOptions"><div className="muted">Select {item.optionGroupLabel || "Option"}:</div><div className="row shopOptionRow">{item.options.map(opt=><button key={opt.id} type="button" className="btn" onClick={()=>changeSelectedOption(item.id,opt.id)} disabled={safeNum(opt.stock,0)<=0}>{opt.label} ({Math.max(0,safeNum(opt.stock,0))})</button>)}</div></div> : null}
                   <div className="shopDetailPrice">₹{safeNum(item.price,0)}</div><div className="muted">Stock: {availableStock}</div>
-                  {!admin ? <div className="row shopDetailCart"><button className="btn secondary" type="button" onClick={()=>removeFromCart(item.id,selectedOptionId)}>−</button><strong>{currentQty}</strong><button className="btn secondary" type="button" onClick={()=>addToCart(item.id)} disabled={currentQty>=availableStock}>+</button><button className="btn primary" type="button" onClick={()=>addToCart(item.id)} disabled={availableStock<=0||currentQty>=availableStock}>Add to Cart</button></div> : <div className="row shopDetailAdmin"><label className="btn secondary">Upload Image<input type="file" accept="image/*" style={{display:"none"}} onChange={(e)=>uploadShopItemImage(item.id,e.target.files?.[0])}/></label><button className="btn" type="button" onClick={()=>editShopItem(item.id)}>Edit</button><button className="btn danger" type="button" onClick={()=>deleteShopItem(item.id)}>Delete</button></div>}
+                  {!admin ? <div className="row shopDetailCart"><button className="btn secondary" type="button" onClick={()=>removeFromCart(item.id,selectedOptionId)}>−</button><strong>{currentQty}</strong><button className="btn secondary" type="button" onClick={()=>addToCart(item.id)} disabled={currentQty>=availableStock}>+</button><button className="btn primary" type="button" onClick={()=>addToCart(item.id)} disabled={availableStock<=0||currentQty>=availableStock}>Add to Cart</button></div> : <div className="row shopDetailAdmin"><label className="btn secondary">Upload Image<input type="file" accept="image/*" style={{display:"none"}} onChange={(e)=>uploadShopItemImage(item.id,e.target.files?.[0])}/></label>{currentImage ? <button className="btn danger" type="button" onClick={()=>deleteShopItemImageByUrl(item.id,currentImage)}>Delete Image</button> : null}<button className="btn" type="button" onClick={()=>editShopItem(item.id)}>Edit</button><button className="btn danger" type="button" onClick={()=>deleteShopItem(item.id)}>Delete</button></div>}
                   {String(item.amazonUrl||"").trim() ? <a className="shopDetailExternal" href={String(item.amazonUrl).trim()} target="_blank" rel="noopener noreferrer">Compare price on Amazon ↗</a> : null}
                 </div>
               </div>
