@@ -293,32 +293,33 @@ export function TvProfilesDisplay({ data }) {
             playsInline
             loop={playlist.length === 1 && isActive}
             onTimeUpdate={
-              playlist.length > 1
+              isActive && playlist.length > 1
                 ? (e) => {
                     const el = e.currentTarget;
-                    if (isActive) {
-                      // Start pre-rolling the hidden back deck ~0.85s before the end so its hardware
-                      // decoder is already moving before we reveal it.
-                      if (
-                        !advancingRef.current &&
-                        !prerollingRef.current &&
-                        el.duration > 1.2 &&
-                        el.currentTime >= el.duration - 0.85
-                      ) {
-                        startPreroll();
-                      }
-                    } else if (prerollingRef.current && !advancingRef.current && el.currentTime > 0.02) {
-                      // Back deck has decoded & advanced past frame 0 — flip & crossfade now!
-                      goNext();
+                    // Pre-warm the hidden back deck ~1.2s before the end so its hardware
+                    // decoder is initialized before onEnded flips to it.
+                    if (
+                      !advancingRef.current &&
+                      !prerollingRef.current &&
+                      el.duration > 1.5 &&
+                      el.currentTime >= el.duration - 1.2
+                    ) {
+                      startPreroll();
                     }
                   }
                 : undefined
             }
             onPlaying={
               !isActive && playlist.length > 1
-                ? () => {
+                ? (e) => {
                     if (prerollingRef.current && !advancingRef.current) {
-                      goNext();
+                      const el = e.currentTarget;
+                      try {
+                        el.pause();
+                        el.currentTime = 0;
+                      } catch {
+                        // Ignore pause/seek errors during warmup
+                      }
                     }
                   }
                 : undefined
