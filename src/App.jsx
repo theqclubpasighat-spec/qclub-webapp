@@ -11624,6 +11624,18 @@ function Tournaments({ data, admin, commit }) {
         <TournamentSettlementModal
           tournament={settlementItem}
           fixtures={settlementItem.matches || []}
+          onLockSettlement={(snapshot) => {
+            if (!admin) return;
+            const updated = tournaments.map((x) =>
+              x.id === settlementItem.id
+                ? { ...x, settlementHistory: [...(x.settlementHistory || []), snapshot] }
+                : x
+            );
+            commit({ ...data, tournaments: updated });
+            setSettlementItem((prev) =>
+              prev ? { ...prev, settlementHistory: [...(prev.settlementHistory || []), snapshot] } : null
+            );
+          }}
           onClose={() => setSettlementItem(null)}
         />
       ) : null}

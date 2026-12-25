@@ -1,5 +1,8 @@
 import React, { useMemo, useState } from "react";
-import { calculateTournamentSettlement } from "../lib/tournament-finance.js";
+import {
+  calculateTournamentSettlement,
+  createLockedSettlementSnapshot,
+} from "../lib/tournament-finance.js";
 import { DEFAULT_ROUND_BEST_OF } from "../lib/tournament-knockout-engine.js";
 
 export const TOURNAMENT_LIFECYCLE_STATES = [
@@ -177,17 +180,37 @@ export function TournamentConfigModal({ initial, onSave, onClose }) {
   );
 }
 
-export function TournamentSettlementModal({ tournament, fixtures = [], onClose }) {
+export function TournamentSettlementModal({ tournament, fixtures = [], onLockSettlement, onClose }) {
   const settlement = useMemo(
     () =>
       calculateTournamentSettlement({
         tournament,
         registrations: tournament?.registrations || [],
+        paymentEvents: tournament?.paymentEvents || [],
+        refundEvents: tournament?.refundEvents || [],
         fixtures,
         adjustments: tournament?.financialAdjustments || [],
       }),
     [tournament, fixtures]
   );
+
+  const history = Array.isArray(tournament?.settlementHistory) ? tournament.settlementHistory : [];
+  const isLocked = history.some((h) => h?.status === "locked");
+
+  function handleLock() {
+    if (typeof onLockSettlement !== "function") return;
+    if (!confirm("Confirm and lock this tournament financial settlement? Locked settlements are preserved in audit history.")) return;
+    const snapshot = createLockedSettlementSnapshot({
+      tournament,
+      registrations: tournament?.registrations || [],
+      paymentEvents: tournament?.paymentEvents || [],
+      refundEvents: tournament?.refundEvents || [],
+      fixtures,
+      adjustments: tournament?.financialAdjustments || [],
+      actor: "admin",
+    });
+    onLockSettlement(snapshot);
+  }
 
   return (
     <div
@@ -203,7 +226,7 @@ export function TournamentSettlementModal({ tournament, fixtures = [], onClose }
       }}
       onClick={onClose}
     >
-      <div className="card" style={{ width: "100%", maxWidth: 640 }} onClick={(e) => e.stopPropagation()}>
+      <div className="card" style={{ width: "100%", maxWidth: 660, maxHeight: "90vh", overflowY: "auto" }} onClick={(e) => e.stopPropagation()}>
         <div className="row" style={{ justifyContent: "space-between", marginBottom: 12 }}>
           <h2 style={{ margin: 0 }}>Financial Settlement • {tournament?.name}</h2>
           <button type="button" className="btn secondary" onClick={onClose}>✕</button>
@@ -213,21 +236,36 @@ export function TournamentSettlementModal({ tournament, fixtures = [], onClose }
           <div>Unpaid Participants: <strong>{settlement.unpaidParticipants}</strong></div>
           <div>Cash Collected: <strong>₹{settlement.cashCollected}</strong></div>
           <div>UPI / Cashfree: <strong>₹{settlement.upiCollected + settlement.cashfreeCollected}</strong></div>
+          <div>Gross Collection: <strong>₹{settlement.grossCollection}</strong></div>
           <div>Refunds: <strong>₹{settlement.refundsTotal}</strong></div>
           <div>Confirmed Net Collection: <strong>₹{settlement.confirmedNetCollection}</strong></div>
           <div>Chargeable {settlement.tableChargeUnit === "per_match" ? "Matches" : "Frames"}: <strong>{settlement.chargeableUnits}</strong></div>
           <div>Table Revenue (@ ₹{settlement.tableChargeRate}): <strong>₹{settlement.tableRevenue}</strong></div>
           <div>Distributable Prize Pool: <strong style={{ color: "#fde68a" }}>₹{settlement.distributablePrizePool}</strong></div>
           <div>Winner ({settlement.winnerPct}%) / Runner-Up ({settlement.runnerUpPct}%): <strong>₹{settlement.winnerPrize} / ₹{settlement.runnerUpPrize}</strong></div>
+          <div>Rounding Remainder: <strong>₹{settlement.roundingRemainder}</strong></div>
         </div>
-        {settlement.negativePrizeBlocked ? (
+        {settlement.negativeCollectionAnomaly || settlement.negativePrizeBlocked ? (
           <div style={{ marginTop: 12, padding: 10, borderRadius: 8, background: "#7f1d1d", color: "#fff" }}>
-            ⚠️ Prize payout blocked: Table charges & deductions exceed confirmed collections.
+            ⚠️ Prize payout blocked: {settlement.negativeCollectionAnomaly ? "Refunds exceed gross collections." : "Table charges & deductions exceed confirmed collections."}
+          </div>
+        ) : null}
+        {history.length > 0 ? (
+          <div style={{ marginTop: 14, paddingTop: 10, borderTop: "1px solid #294735", fontSize: 12 }}>
+            <strong>Settlement History ({history.length}):</strong>
+            {history.map((h) => (
+              <div key={h.settlementId} className="muted" style={{ marginTop: 4 }}>
+                {h.settlementId} • {h.status?.toUpperCase()} • {h.lockedAt} • Net ₹{h.summary?.confirmedNetCollection} • Pool ₹{h.summary?.distributablePrizePool}
+              </div>
+            ))}
           </div>
         ) : null}
         <div className="row" style={{ justifyContent: "flex-end", marginTop: 16, gap: 10 }}>
           <button type="button" className="btn" onClick={() => window.print()}>🖨️ Print Settlement</button>
-          <button type="button" className="btn primary" onClick={onClose}>Close</button>
+          {typeof onLockSettlement === "function" && !isLocked && !settlement.negativeCollectionAnomaly && !settlement.negativePrizeBlocked ? (
+            <button type="button" className="btn primary" onClick={handleLock}>🔒 Confirm & Lock Settlement</button>
+          ) : null}
+          <button type="button" className="btn secondary" onClick={onClose}>Close</button>
         </div>
       </div>
     </div>

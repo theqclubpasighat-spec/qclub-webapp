@@ -27,17 +27,42 @@ AS $$
 DECLARE
   v_completed public.tournament_draw_fixtures%ROWTYPE;
   v_target public.tournament_draw_fixtures%ROWTYPE;
+  v_has_any_link boolean;
+  v_has_all_links boolean;
 BEGIN
   IF p_draw_session_id IS NULL OR p_completed_fixture_id IS NULL OR coalesce(trim(p_winner_id), '') = '' THEN
-    RETURN jsonb_build_object('ok', false, 'reason', 'INVALID_ARGS');
+    RAISE EXCEPTION 'INVALID_ADVANCEMENT_ARGS';
   END IF;
 
   SELECT * INTO v_completed
   FROM public.tournament_draw_fixtures
   WHERE id = p_completed_fixture_id AND draw_session_id = p_draw_session_id;
 
-  IF NOT FOUND OR v_completed.feeds_into_round IS NULL OR v_completed.feeds_into_match IS NULL OR v_completed.feeds_into_slot IS NULL THEN
-    RETURN jsonb_build_object('ok', true, 'advanced', false);
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'COMPLETED_FIXTURE_NOT_FOUND';
+  END IF;
+
+  v_has_any_link :=
+    v_completed.feeds_into_round IS NOT NULL
+    OR v_completed.feeds_into_match IS NOT NULL
+    OR v_completed.feeds_into_slot IS NOT NULL;
+  v_has_all_links :=
+    v_completed.feeds_into_round IS NOT NULL
+    AND v_completed.feeds_into_match IS NOT NULL
+    AND v_completed.feeds_into_slot IN (1, 2);
+
+  IF v_has_any_link AND NOT v_has_all_links THEN
+    RAISE EXCEPTION 'INVALID_PROGRESSION_METADATA';
+  END IF;
+
+  IF NOT v_has_all_links THEN
+    IF v_completed.stage = 'final' THEN
+      RETURN jsonb_build_object('ok', true, 'advanced', false, 'reason', 'FINAL_MATCH');
+    END IF;
+    IF v_completed.stage IN ('group', 'round_robin') THEN
+      RETURN jsonb_build_object('ok', true, 'advanced', false, 'reason', 'GROUP_MATCH');
+    END IF;
+    RAISE EXCEPTION 'INVALID_PROGRESSION_METADATA';
   END IF;
 
   SELECT * INTO v_target
@@ -49,21 +74,33 @@ BEGIN
   FOR UPDATE;
 
   IF NOT FOUND THEN
-    RETURN jsonb_build_object('ok', true, 'advanced', false);
+    RAISE EXCEPTION 'MISSING_DOWNSTREAM_FIXTURE';
   END IF;
 
   IF v_target.status IN ('in_progress', 'completed') THEN
-    RETURN jsonb_build_object('ok', true, 'advanced', false, 'reason', 'TARGET_ALREADY_STARTED');
+    RAISE EXCEPTION 'DOWNSTREAM_MATCH_ALREADY_STARTED';
   END IF;
 
   IF v_completed.feeds_into_slot = 1 THEN
+    IF v_target.player1_id = p_winner_id THEN
+      RETURN jsonb_build_object('ok', true, 'advanced', false, 'idempotent', true, 'reason', 'ALREADY_ADVANCED', 'targetFixtureId', v_target.id);
+    END IF;
+    IF v_target.player1_id IS NOT NULL AND v_target.player1_id <> p_winner_id THEN
+      RAISE EXCEPTION 'CONFLICTING_DOWNSTREAM_PLAYER';
+    END IF;
     IF v_target.player2_id IS NOT NULL AND v_target.player2_id = p_winner_id THEN
-      RETURN jsonb_build_object('ok', false, 'reason', 'DUPLICATE_PLAYER_IN_TARGET');
+      RAISE EXCEPTION 'CONFLICTING_DOWNSTREAM_PLAYER';
     END IF;
     UPDATE public.tournament_draw_fixtures SET player1_id = p_winner_id WHERE id = v_target.id;
   ELSE
+    IF v_target.player2_id = p_winner_id THEN
+      RETURN jsonb_build_object('ok', true, 'advanced', false, 'idempotent', true, 'reason', 'ALREADY_ADVANCED', 'targetFixtureId', v_target.id);
+    END IF;
+    IF v_target.player2_id IS NOT NULL AND v_target.player2_id <> p_winner_id THEN
+      RAISE EXCEPTION 'CONFLICTING_DOWNSTREAM_PLAYER';
+    END IF;
     IF v_target.player1_id IS NOT NULL AND v_target.player1_id = p_winner_id THEN
-      RETURN jsonb_build_object('ok', false, 'reason', 'DUPLICATE_PLAYER_IN_TARGET');
+      RAISE EXCEPTION 'CONFLICTING_DOWNSTREAM_PLAYER';
     END IF;
     UPDATE public.tournament_draw_fixtures SET player2_id = p_winner_id WHERE id = v_target.id;
   END IF;

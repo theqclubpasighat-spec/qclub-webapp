@@ -413,6 +413,16 @@ export function applySnookerScoringAction(prevState, action) {
     };
   }
 
+  if (action?.operationId && (prevState.processedOperationIds || []).includes(action.operationId)) {
+    return prevState;
+  }
+  if (action?.matchId && prevState.matchId && String(action.matchId) !== String(prevState.matchId)) {
+    return prevState;
+  }
+  if (action?.tableKey && prevState.tableKey && String(action.tableKey).toLowerCase() !== String(prevState.tableKey).toLowerCase()) {
+    return prevState;
+  }
+
   const framesToWin = Math.ceil((Number(prevState.bestOfFrames) || 3) / 2);
   const f1Now = Number(prevState.player1?.frames || 0);
   const f2Now = Number(prevState.player2?.frames || 0);
@@ -433,6 +443,9 @@ export function applySnookerScoringAction(prevState, action) {
 
   let next = {
     ...prevState,
+    processedOperationIds: action?.operationId
+      ? [...(prevState.processedOperationIds || []).slice(-49), String(action.operationId)]
+      : [...(prevState.processedOperationIds || [])],
     undoStack: nextUndoStack,
     updatedAt: nowIso,
   };
@@ -647,8 +660,22 @@ export function applySnookerScoringAction(prevState, action) {
       if (redsRemaining === 0) next.finalColourIndex = 0;
     }
   } else if (action?.type === "COMPLETE_FRAME") {
-    // Frame-level identity & idempotency guard: never record the same frameNumber twice
-    if ((prevState.frameHistory || []).some((fh) => Number(fh?.frameNumber) === Number(next.currentFrame))) {
+    const expectedFrameNum = Number(next.currentFrame || 1);
+    const expectedFrameKey = `${next.matchId || "match"}:frame:${expectedFrameNum}`;
+    if (action.frameNumber !== undefined && Number(action.frameNumber) !== expectedFrameNum) {
+      return prevState;
+    }
+    if (action.frameKey !== undefined && String(action.frameKey) !== expectedFrameKey) {
+      return prevState;
+    }
+    // Frame-level identity & idempotency guard: never record the same frameNumber or frameKey twice
+    if (
+      (prevState.frameHistory || []).some(
+        (fh) =>
+          Number(fh?.frameNumber) === expectedFrameNum ||
+          (fh?.frameKey && fh.frameKey === expectedFrameKey)
+      )
+    ) {
       return prevState;
     }
     next = finalizeVisitBreak(next, nowIso);
@@ -666,8 +693,8 @@ export function applySnookerScoringAction(prevState, action) {
     next.frameHistory = [
       ...(next.frameHistory || []),
       {
-        frameKey: `${next.matchId || "match"}:frame:${next.currentFrame}`,
-        frameNumber: next.currentFrame,
+        frameKey: expectedFrameKey,
+        frameNumber: expectedFrameNum,
         score1: s1,
         score2: s2,
         winnerId: winnerSlot === 1 ? next.player1.id : next.player2.id,
@@ -684,7 +711,21 @@ export function applySnookerScoringAction(prevState, action) {
     next.freeBallActive = false;
     next.status = matchDone ? "completed" : "frame_completed";
   } else if (action?.type === "CONCEDE_FRAME") {
-    if ((prevState.frameHistory || []).some((fh) => Number(fh?.frameNumber) === Number(next.currentFrame))) {
+    const expectedFrameNum = Number(next.currentFrame || 1);
+    const expectedFrameKey = `${next.matchId || "match"}:frame:${expectedFrameNum}`;
+    if (action.frameNumber !== undefined && Number(action.frameNumber) !== expectedFrameNum) {
+      return prevState;
+    }
+    if (action.frameKey !== undefined && String(action.frameKey) !== expectedFrameKey) {
+      return prevState;
+    }
+    if (
+      (prevState.frameHistory || []).some(
+        (fh) =>
+          Number(fh?.frameNumber) === expectedFrameNum ||
+          (fh?.frameKey && fh.frameKey === expectedFrameKey)
+      )
+    ) {
       return prevState;
     }
     next = finalizeVisitBreak(next, nowIso);
@@ -700,11 +741,13 @@ export function applySnookerScoringAction(prevState, action) {
     next.frameHistory = [
       ...(next.frameHistory || []),
       {
-        frameNumber: next.currentFrame,
+        frameKey: expectedFrameKey,
+        frameNumber: expectedFrameNum,
         score1: s1,
         score2: s2,
         winnerId: winnerSlot === 1 ? next.player1.id : next.player2.id,
         concededBy: concedingSlot === 1 ? next.player1.id : next.player2.id,
+        recordedAt: nowIso,
       },
     ];
     next.player1 = { ...next.player1, frames: f1, score: matchDone ? s1 : 0 };

@@ -224,6 +224,11 @@ function createRelationalDrawStore(supabase) {
       score2: f.score2,
       highestBreak1: f.highest_break1,
       highestBreak2: f.highest_break2,
+      bestOfFrames: Number(f.best_of_frames || 3),
+      feedsIntoRound: f.feeds_into_round ?? null,
+      feedsIntoMatch: f.feeds_into_match ?? null,
+      feedsIntoSlot: f.feeds_into_slot ?? null,
+      completionType: f.completion_type || "normal",
     }));
 
     return { groups, fixtures };
@@ -617,7 +622,7 @@ export async function handleTournamentDrawAndDisplayRoutes({
         }
       }
 
-      const { data: rpcResult, error: rpcErr } = await supabase.rpc("qclub_complete_tournament_fixture", {
+      const { data: rpcResult, error: rpcErr } = await supabase.rpc("qclub_complete_and_advance_fixture", {
         p_tournament_id: tournamentId,
         p_tournament_name: safeText(req.body?.tournamentName || tournamentId, 200),
         p_fixture_id: v.fixtureId,
@@ -641,7 +646,12 @@ export async function handleTournamentDrawAndDisplayRoutes({
 
       if (rpcErr) {
         const msg = String(rpcErr.message || "");
-        const conflictCodes = ["FIXTURE_ALREADY_COMPLETED", "DRAW_SESSION_NOT_ACTIVE"];
+        const conflictCodes = [
+          "FIXTURE_ALREADY_COMPLETED",
+          "DRAW_SESSION_NOT_ACTIVE",
+          "DOWNSTREAM_MATCH_ALREADY_STARTED",
+          "CONFLICTING_DOWNSTREAM_PLAYER",
+        ];
         const forbiddenCodes = ["ADMIN_REQUIRED_FOR_CORRECTION"];
         const status = conflictCodes.some((c) => msg.includes(c))
           ? 409
@@ -651,35 +661,13 @@ export async function handleTournamentDrawAndDisplayRoutes({
         return json(res, status, { ok: false, error: msg || "FIXTURE_COMPLETION_FAILED" });
       }
 
-      let advancedFixture = null;
-      if (typeof supabase.from === "function") {
-        try {
-          const activeDraw = await store.getActiveSession(tournamentId);
-          if (activeDraw?.fixtures?.length) {
-            const adv = advanceWinnerInFixtures(activeDraw.fixtures, v.fixtureId, v.winnerId);
-            if (adv.advancedFixture) {
-              await supabase
-                .from("tournament_draw_fixtures")
-                .update({
-                  player1_id: adv.advancedFixture.player1Id,
-                  player2_id: adv.advancedFixture.player2Id,
-                })
-                .eq("id", adv.advancedFixture.id);
-              advancedFixture = adv.advancedFixture;
-            }
-          }
-        } catch {
-          // Non-fatal if downstream advancement already occurred
-        }
-      }
-
       return json(res, 200, {
         ok: true,
         tournamentId,
         fixtureId: v.fixtureId,
         matchId: rpcResult?.matchId || v.matchId,
         idempotent: Boolean(rpcResult?.idempotent),
-        advancedFixtureId: advancedFixture?.id || null,
+        advancement: rpcResult?.advancement || null,
         saved: true,
       });
     }

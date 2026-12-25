@@ -9,7 +9,10 @@ import {
   createInitialSnookerMatchState,
   applySnookerScoringAction,
 } from "../src/lib/tournament-draw-helpers.js";
-import { calculateTournamentSettlement } from "../src/lib/tournament-finance.js";
+import {
+  calculateTournamentSettlement,
+  createLockedSettlementSnapshot,
+} from "../src/lib/tournament-finance.js";
 
 function makePlayers(n) {
   return Array.from({ length: n }, (_, i) => ({
@@ -245,4 +248,116 @@ test("Financial edge cases: duplicate payments, refunds, per-match billing, nega
   assert.equal(neg.negativePrizeBlocked, true);
   assert.equal(neg.winnerPrize, 0);
   assert.equal(neg.runnerUpPrize, 0);
+});
+
+test("P0-03: Resubmitting Frame 1 COMPLETE_FRAME action when Frame 2 already has points is rejected", () => {
+  let s = createInitialSnookerMatchState({
+    matchId: "m",
+    tournamentId: "t_bo5",
+    tableKey: "t1",
+    bestOfFrames: 5,
+    player1: { id: "p1", name: "Kamin" },
+    player2: { id: "p2", name: "Jombo" },
+  });
+  // Frame 1: Player 1 pots red, completes Frame 1 with explicit frameKey & frameNumber
+  s = applySnookerScoringAction(s, { type: "POT", ball: "red" });
+  const frame1Action = {
+    type: "COMPLETE_FRAME",
+    matchId: "m",
+    frameKey: "m:frame:1",
+    frameNumber: 1,
+    operationId: "op_f1",
+  };
+  s = applySnookerScoringAction(s, frame1Action);
+  assert.equal(s.frameHistory.length, 1);
+  assert.equal(s.currentFrame, 2);
+
+  // Frame 2: Player 1 pots a red (so Frame 2 has points!)
+  s = applySnookerScoringAction(s, { type: "POT", ball: "red" });
+  assert.equal(s.player1.score, 1);
+
+  // Resubmit the EXACT original Frame 1 completion action (both with same operationId and with a new operationId)
+  const retrySameOp = applySnookerScoringAction(s, frame1Action);
+  assert.equal(retrySameOp.frameHistory.length, 1);
+  assert.equal(retrySameOp.currentFrame, 2);
+
+  const retryNewOp = applySnookerScoringAction(s, {
+    ...frame1Action,
+    operationId: "op_f1_replay",
+  });
+  assert.equal(retryNewOp.frameHistory.length, 1, "Frame 2 must remain active and history length 1");
+  assert.equal(retryNewOp.currentFrame, 2);
+  assert.equal(retryNewOp.player1.score, 1);
+});
+
+test("P0-04: Withdrawal refund accounting preserves gross collection and surfaces negative anomalies", () => {
+  const fullRefund = calculateTournamentSettlement({
+    tournament: { entryFee: 3000 },
+    registrations: [
+      { playerId: "a", paymentStatus: "paid", amountPaid: 3000 },
+      { playerId: "b", paymentStatus: "paid", amountPaid: 3000, withdrawn: true, refundAmount: 3000 },
+    ],
+  });
+  assert.equal(fullRefund.grossCollection, 6000);
+  assert.equal(fullRefund.refundsTotal, 3000);
+  assert.equal(fullRefund.confirmedNetCollection, 3000);
+
+  // Partial withdrawal refund & withdrawal without refund
+  const mixed = calculateTournamentSettlement({
+    tournament: { entryFee: 3000 },
+    registrations: [
+      { playerId: "a", paymentStatus: "paid", amountPaid: 3000, withdrawn: true, refundAmount: 1000 },
+      { playerId: "b", paymentStatus: "paid", amountPaid: 3000, withdrawn: true, refundAmount: 0 },
+      { playerId: "c", paymentStatus: "unpaid", withdrawn: true, refundAmount: 0 },
+    ],
+  });
+  assert.equal(mixed.grossCollection, 6000);
+  assert.equal(mixed.refundsTotal, 1000);
+  assert.equal(mixed.confirmedNetCollection, 5000);
+
+  // Refund exceeding confirmed payment must NOT silently clamp net collection to 0
+  const overRefund = calculateTournamentSettlement({
+    tournament: { entryFee: 3000 },
+    registrations: [{ playerId: "a", paymentStatus: "paid", amountPaid: 1000, withdrawn: true, refundAmount: 2500 }],
+  });
+  assert.equal(overRefund.confirmedNetCollection, -1500);
+  assert.equal(overRefund.negativeCollectionAnomaly, true);
+  assert.throws(() =>
+    createLockedSettlementSnapshot({
+      tournament: { entryFee: 3000 },
+      registrations: [{ playerId: "a", paymentStatus: "paid", amountPaid: 1000, withdrawn: true, refundAmount: 2500 }],
+    })
+  );
+});
+
+test("P0-05: Payment reconciliation is order-independent and supports multiple legitimate payments", () => {
+  const caseA = calculateTournamentSettlement({
+    tournament: { entryFee: 3000 },
+    registrations: [
+      { playerId: "a", paymentStatus: "pending" },
+      { playerId: "a", paymentStatus: "paid", amountPaid: 3000 },
+    ],
+  });
+  const caseB = calculateTournamentSettlement({
+    tournament: { entryFee: 3000 },
+    registrations: [
+      { playerId: "a", paymentStatus: "paid", amountPaid: 3000 },
+      { playerId: "a", paymentStatus: "pending" },
+    ],
+  });
+  assert.equal(caseA.confirmedNetCollection, 3000);
+  assert.equal(caseB.confirmedNetCollection, 3000);
+
+  // Multiple legitimate payments by same player with distinct paymentRefs
+  const multiPay = calculateTournamentSettlement({
+    tournament: { entryFee: 3000 },
+    paymentEvents: [
+      { paymentId: "tx_1", playerId: "a", method: "cash", amount: 1500 },
+      { paymentId: "tx_2", playerId: "a", method: "upi", amount: 1500 },
+      { paymentId: "tx_2", playerId: "a", method: "upi", amount: 1500 }, // duplicate webhook
+    ],
+  });
+  assert.equal(multiPay.cashCollected, 1500);
+  assert.equal(multiPay.upiCollected, 1500);
+  assert.equal(multiPay.confirmedNetCollection, 3000);
 });

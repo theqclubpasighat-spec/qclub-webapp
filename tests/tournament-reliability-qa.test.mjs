@@ -208,7 +208,7 @@ test("complete-fixture route enforces auth, calls transactional RPC, and maps co
     json: jsonHelper,
     safeText,
   });
-  assert.equal(rpcCalled, "qclub_complete_tournament_fixture");
+  assert.equal(rpcCalled, "qclub_complete_and_advance_fixture");
   assert.equal(resOk.statusCode, 200);
   assert.equal(resOk.body.saved, true);
 

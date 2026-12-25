@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   SNOOKER_FINAL_ORDER,
@@ -78,8 +78,11 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
   const [conflictMsg, setConflictMsg] = useState("");
   const [correctionReason, setCorrectionReason] = useState("");
   const [tiePrompt, setTiePrompt] = useState(false);
+  const [reconcileState, setReconcileState] = useState("idle"); // idle | pending | in_flight | confirmed | failed | retry_scheduled
+  const [reconcileAttempts, setReconcileAttempts] = useState(0);
   const savingFixtureRef = useRef(false);
-  const reconciledMatchKeysRef = useRef(new Set());
+  const confirmedFixtureIdsRef = useRef(new Set());
+  const retryTimerRef = useRef(null);
 
   async function loadLatest() {
     try {
@@ -129,23 +132,36 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
     if (selectedTournamentId) loadDrawFixtures(selectedTournamentId);
   }, [selectedTournamentId]);
 
-  // Durable reconciliation: if a completed live snapshot is loaded on any device (or after
-  // reconnecting) while its drawn fixture is still scheduled/in_progress, auto-sync it idempotently.
+  // Durable reconciliation state machine: only marks confirmed on server OK;
+  // schedules bounded exponential retries on failure instead of suppressing permanently.
   useEffect(() => {
-    if (match?.status !== "completed") return;
+    if (match?.status !== "completed" || match?.isAdminCorrection) return;
     const fid = match.fixtureId || match.matchId || selectedFixtureId || "";
     if (!fid) return;
     const fix = drawnFixtures.find((f) => f.id === fid);
-    if (!fix || fix.status === "completed") return;
-    const reconcileKey = `${fid}:${revision}`;
-    if (reconciledMatchKeysRef.current.has(reconcileKey)) return;
-    reconciledMatchKeysRef.current.add(reconcileKey);
+    if (!fix || fix.status === "completed") {
+      if (fix?.status === "completed") {
+        confirmedFixtureIdsRef.current.add(fid);
+        setReconcileState("confirmed");
+      }
+      return;
+    }
+    if (confirmedFixtureIdsRef.current.has(fid) || savingFixtureRef.current) return;
+    if (reconcileAttempts >= 3) {
+      setReconcileState("failed");
+      return;
+    }
+    setReconcileState("pending");
     setStatusMsg("Reconciling completed match with Tournament Standings...");
     saveCompletedMatchToStandings(match);
-  }, [match?.status, match?.fixtureId, match?.matchId, selectedFixtureId, drawnFixtures, revision]);
+    return () => {
+      if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+    };
+  }, [match?.status, match?.fixtureId, match?.matchId, match?.isAdminCorrection, selectedFixtureId, drawnFixtures, revision, reconcileAttempts]);
 
   useEffect(() => {
     const onOnline = () => {
+      setReconcileAttempts(0);
       loadLatest();
       if (selectedTournamentId) loadDrawFixtures(selectedTournamentId);
     };
@@ -219,6 +235,7 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
     }
     if (savingFixtureRef.current) return;
     savingFixtureRef.current = true;
+    setReconcileState("in_flight");
     let token = "";
     try {
       token = sessionStorage.getItem("qclub_admin_access_token_v2") || "";
@@ -254,10 +271,25 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
       });
       const payload = await res.json();
       if (!res.ok || !payload.ok) throw new Error(payload.error || "Failed to save result");
+      confirmedFixtureIdsRef.current.add(resolvedFixtureId);
+      setReconcileState("confirmed");
+      setReconcileAttempts(0);
       setStatusMsg("Match result & breaks saved to Group Standings & TV!");
       loadDrawFixtures(tid);
     } catch (err) {
       setStatusMsg("Sync error: " + String(err.message || err));
+      setReconcileState((prev) => (prev === "confirmed" ? prev : "retry_scheduled"));
+      setReconcileAttempts((n) => {
+        const nextAttempts = n + 1;
+        if (nextAttempts < 3) {
+          retryTimerRef.current = window.setTimeout(() => {
+            saveCompletedMatchToStandings(targetMatch);
+          }, 2500 * nextAttempts);
+        } else {
+          setReconcileState("failed");
+        }
+        return nextAttempts;
+      });
     } finally {
       savingFixtureRef.current = false;
     }
@@ -273,9 +305,21 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
   }
 
   function dispatchAction(action) {
-    const next = applySnookerScoringAction(match, { ...action, actor: admin ? "admin" : "staff" });
+    const frameNumber = Number(match.currentFrame || 1);
+    const frameKey = `${match.matchId || "match"}:frame:${frameNumber}`;
+    const operationId = `op_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const next = applySnookerScoringAction(match, {
+      ...action,
+      matchId: action?.matchId || match.matchId,
+      tableKey: action?.tableKey || key,
+      frameNumber: action?.frameNumber ?? frameNumber,
+      frameKey: action?.frameKey ?? frameKey,
+      operationId: action?.operationId || operationId,
+      actor: admin ? "admin" : "staff",
+    });
     publishNext(next);
     if (match.status !== "completed" && next.status === "completed") {
+      setReconcileAttempts(0);
       saveCompletedMatchToStandings(next);
     }
   }
