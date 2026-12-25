@@ -6,6 +6,22 @@
  * Zero Node.js built-in imports — safe for Vite browser bundles and Node.js tests.
  */
 
+import {
+  buildSingleEliminationBracket,
+  advanceWinnerInFixtures,
+  computeKnockoutPlan,
+  DEFAULT_ROUND_BEST_OF,
+  resolveBestOfForStage,
+} from "./tournament-knockout-engine.js";
+
+export {
+  buildSingleEliminationBracket,
+  advanceWinnerInFixtures,
+  computeKnockoutPlan,
+  DEFAULT_ROUND_BEST_OF,
+  resolveBestOfForStage,
+};
+
 export const VALID_REGISTRATION_STATUSES = new Set(["registered", "approved", "confirmed", "paid"]);
 
 export const SNOOKER_BALL_VALUES = Object.freeze({
@@ -172,43 +188,11 @@ export function generateGroupRoundRobinFixtures(groupName, members) {
   return fixtures;
 }
 
-export function generateKnockoutFixtures(slots, bracketSize) {
-  const fixtures = [];
-  const stageName = (size) => {
-    if (size === 2) return "final";
-    if (size === 4) return "semifinal";
-    if (size === 8) return "quarterfinal";
-    if (size === 16) return "round_of_16";
-    return "knockout";
-  };
-
-  let roundNum = 1;
-  let roundMatchCount = bracketSize / 2;
-  const currentSlots = slots;
-
-  while (roundMatchCount >= 1) {
-    const stage = stageName(roundMatchCount * 2);
-    for (let m = 0; m < roundMatchCount; m++) {
-      const p1 = roundNum === 1 ? currentSlots[m * 2]?.id || null : null;
-      const p2 = roundNum === 1 ? currentSlots[m * 2 + 1]?.id || null : null;
-      const isBye = roundNum === 1 && ((p1 && !p2) || (!p1 && p2));
-      fixtures.push({
-        groupName: "Knockout Bracket",
-        stage,
-        roundNumber: roundNum,
-        matchNumber: m + 1,
-        player1Id: p1,
-        player2Id: p2,
-        isBye,
-        status: isBye ? "completed" : "scheduled",
-        winnerId: isBye ? (p1 || p2) : null,
-      });
-    }
-    roundMatchCount /= 2;
-    roundNum += 1;
-  }
-
-  return fixtures;
+export function generateKnockoutFixtures(slots, _bracketSize, options = {}) {
+  const realPlayers = (slots || []).filter((s) => s && s.id);
+  return buildSingleEliminationBracket(realPlayers, {
+    roundBestOf: options?.roundBestOf || {},
+  });
 }
 
 export function calculateGroupStandings({
@@ -663,6 +647,10 @@ export function applySnookerScoringAction(prevState, action) {
       if (redsRemaining === 0) next.finalColourIndex = 0;
     }
   } else if (action?.type === "COMPLETE_FRAME") {
+    // Frame-level identity & idempotency guard: never record the same frameNumber twice
+    if ((prevState.frameHistory || []).some((fh) => Number(fh?.frameNumber) === Number(next.currentFrame))) {
+      return prevState;
+    }
     next = finalizeVisitBreak(next, nowIso);
     const s1 = Number(next.player1.score || 0);
     const s2 = Number(next.player2.score || 0);
@@ -678,10 +666,12 @@ export function applySnookerScoringAction(prevState, action) {
     next.frameHistory = [
       ...(next.frameHistory || []),
       {
+        frameKey: `${next.matchId || "match"}:frame:${next.currentFrame}`,
         frameNumber: next.currentFrame,
         score1: s1,
         score2: s2,
         winnerId: winnerSlot === 1 ? next.player1.id : next.player2.id,
+        recordedAt: nowIso,
       },
     ];
     next.player1 = { ...next.player1, frames: f1, score: matchDone ? s1 : 0 };
@@ -693,6 +683,94 @@ export function applySnookerScoringAction(prevState, action) {
     next.lastFoul = null;
     next.freeBallActive = false;
     next.status = matchDone ? "completed" : "frame_completed";
+  } else if (action?.type === "CONCEDE_FRAME") {
+    if ((prevState.frameHistory || []).some((fh) => Number(fh?.frameNumber) === Number(next.currentFrame))) {
+      return prevState;
+    }
+    next = finalizeVisitBreak(next, nowIso);
+    const concedingSlot = Number(action.playerSlot) === 2 ? 2 : Number(action.playerSlot) === 1 ? 1 : (next.activePlayer === 1 ? 1 : 2);
+    const winnerSlot = concedingSlot === 1 ? 2 : 1;
+    const s1 = Number(next.player1.score || 0);
+    const s2 = Number(next.player2.score || 0);
+    const f1 = Number(next.player1.frames || 0) + (winnerSlot === 1 ? 1 : 0);
+    const f2 = Number(next.player2.frames || 0) + (winnerSlot === 2 ? 1 : 0);
+    const framesToWin = Math.ceil(next.bestOfFrames / 2);
+    const matchDone = f1 >= framesToWin || f2 >= framesToWin;
+
+    next.frameHistory = [
+      ...(next.frameHistory || []),
+      {
+        frameNumber: next.currentFrame,
+        score1: s1,
+        score2: s2,
+        winnerId: winnerSlot === 1 ? next.player1.id : next.player2.id,
+        concededBy: concedingSlot === 1 ? next.player1.id : next.player2.id,
+      },
+    ];
+    next.player1 = { ...next.player1, frames: f1, score: matchDone ? s1 : 0 };
+    next.player2 = { ...next.player2, frames: f2, score: matchDone ? s2 : 0 };
+    next.currentFrame = matchDone ? next.currentFrame : next.currentFrame + 1;
+    next.redsRemaining = Number(next.redsTotal || 15);
+    next.phase = "RED";
+    next.finalColourIndex = 0;
+    next.lastFoul = null;
+    next.freeBallActive = false;
+    next.status = matchDone ? "completed" : "frame_completed";
+    next.auditLog = [
+      ...(next.auditLog || []),
+      {
+        type: "CONCEDE_FRAME",
+        concedingSlot,
+        winnerSlot,
+        actor,
+        timestamp: nowIso,
+      },
+    ];
+  } else if (action?.type === "CONCEDE_MATCH" || action?.type === "WALKOVER") {
+    next = finalizeVisitBreak(next, nowIso);
+    const winnerSlot = Number(action.winnerSlot) === 2 ? 2 : 1;
+    const framesToWin = Math.ceil(next.bestOfFrames / 2);
+    const f1 = winnerSlot === 1 ? Math.max(Number(next.player1.frames || 0), framesToWin) : Number(next.player1.frames || 0);
+    const f2 = winnerSlot === 2 ? Math.max(Number(next.player2.frames || 0), framesToWin) : Number(next.player2.frames || 0);
+    next.player1 = { ...next.player1, frames: f1 };
+    next.player2 = { ...next.player2, frames: f2 };
+    next.status = "completed";
+    next.completionType = action.type === "WALKOVER" ? "walkover" : "concession";
+    next.winnerId = winnerSlot === 1 ? next.player1.id : next.player2.id;
+    next.auditLog = [
+      ...(next.auditLog || []),
+      {
+        type: action.type,
+        winnerSlot,
+        reason: String(action.reason || (action.type === "WALKOVER" ? "Walkover awarded" : "Match conceded")),
+        actor,
+        timestamp: nowIso,
+      },
+    ];
+  } else if (action?.type === "ABANDON_MATCH") {
+    next = finalizeVisitBreak(next, nowIso);
+    next.status = "abandoned";
+    next.auditLog = [
+      ...(next.auditLog || []),
+      {
+        type: "ABANDON_MATCH",
+        reason: String(action.reason || "Match abandoned"),
+        actor,
+        timestamp: nowIso,
+      },
+    ];
+  } else if (action?.type === "PAUSE_MATCH" || action?.type === "RESUME_MATCH") {
+    next.status = action.type === "PAUSE_MATCH" ? "paused" : "live";
+    next.auditLog = [
+      ...(next.auditLog || []),
+      {
+        type: action.type,
+        actor,
+        timestamp: nowIso,
+      },
+    ];
+  } else if (action?.type === "SET_REFEREE") {
+    next.refereeName = String(action.refereeName || "").trim().slice(0, 80);
   } else if (action?.type === "SET_STATUS") {
     next.status = String(action.status || next.status);
   } else if (action?.type === "CORRECTION") {

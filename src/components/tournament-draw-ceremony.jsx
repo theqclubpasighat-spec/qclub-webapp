@@ -4,6 +4,7 @@ import {
   generateGroupToKnockoutBracket,
   suggestAutoGroups,
 } from "../lib/tournament-draw-helpers";
+import { BlackBallDrawCanvas } from "./black-ball-draw-canvas.jsx";
 
 const DEMO_TWIRL_PLAYERS = [
   { id: "demo_kamin", name: "Kamin", photoUrl: "/demo-players/p2.jpg", clubRegion: "Pasighat", seedRank: 1 },
@@ -994,9 +995,19 @@ export function TournamentDrawCeremony({
                 </div>
               </div>
             ) : ceremonyPhase === "swirl" || !latestRevealed ? (
-              <div style={{ textAlign: "center" }}>
-                <canvas ref={canvasRef} width={460} height={460} style={{ width: "min(62vh, 480px)", height: "min(62vh, 480px)" }} />
-              </div>
+              (session?.drawMode === "knockout" || drawMode === "knockout") && session?.fixtures?.length ? (
+                <BlackBallDrawCanvas
+                  session={session}
+                  isPlaying={isPlaying}
+                  isPaused={isPaused}
+                  soundEnabled={soundEnabled}
+                  onCeremonyComplete={() => setCeremonyPhase("reveal")}
+                />
+              ) : (
+                <div style={{ textAlign: "center" }}>
+                  <canvas ref={canvasRef} width={460} height={460} style={{ width: "min(62vh, 480px)", height: "min(62vh, 480px)" }} />
+                </div>
+              )
             ) : latestClash ? (
               <div style={{ width: "100%", maxWidth: 1360, display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 24 }}>
                 <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
@@ -1200,7 +1211,19 @@ export function TournamentDrawCeremony({
             <div style={{ fontWeight: 900, color: "#d9b44a", letterSpacing: 1, marginBottom: 10 }}>
               VIRTUAL DRAW BUCKET • {remainingBalls.length} REMAINING
             </div>
-            {!isTheaterMode ? <canvas ref={canvasRef} width={400} height={400} style={{ width: "100%", maxWidth: 400, height: "auto" }} /> : null}
+            {!isTheaterMode ? (
+              (session?.drawMode === "knockout" || drawMode === "knockout") && session?.fixtures?.length ? (
+                <BlackBallDrawCanvas
+                  session={session}
+                  isPlaying={isPlaying}
+                  isPaused={isPaused}
+                  soundEnabled={soundEnabled}
+                  onCeremonyComplete={() => setCeremonyPhase("reveal")}
+                />
+              ) : (
+                <canvas ref={canvasRef} width={400} height={400} style={{ width: "100%", maxWidth: 400, height: "auto" }} />
+              )
+            ) : null}
 
             {latestRevealed ? (
               <div style={{ marginTop: 16, padding: 18, borderRadius: 16, background: "linear-gradient(135deg, #163d28, #0b2115)", border: "2px solid #f2d16b", boxShadow: "0 0 28px rgba(242, 209, 107, 0.25)" }}>

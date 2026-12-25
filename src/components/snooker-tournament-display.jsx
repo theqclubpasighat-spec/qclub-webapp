@@ -78,6 +78,8 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
   const [conflictMsg, setConflictMsg] = useState("");
   const [correctionReason, setCorrectionReason] = useState("");
   const [tiePrompt, setTiePrompt] = useState(false);
+  const savingFixtureRef = useRef(false);
+  const reconciledMatchKeysRef = useRef(new Set());
 
   async function loadLatest() {
     try {
@@ -125,6 +127,30 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
 
   useEffect(() => {
     if (selectedTournamentId) loadDrawFixtures(selectedTournamentId);
+  }, [selectedTournamentId]);
+
+  // Durable reconciliation: if a completed live snapshot is loaded on any device (or after
+  // reconnecting) while its drawn fixture is still scheduled/in_progress, auto-sync it idempotently.
+  useEffect(() => {
+    if (match?.status !== "completed") return;
+    const fid = match.fixtureId || match.matchId || selectedFixtureId || "";
+    if (!fid) return;
+    const fix = drawnFixtures.find((f) => f.id === fid);
+    if (!fix || fix.status === "completed") return;
+    const reconcileKey = `${fid}:${revision}`;
+    if (reconciledMatchKeysRef.current.has(reconcileKey)) return;
+    reconciledMatchKeysRef.current.add(reconcileKey);
+    setStatusMsg("Reconciling completed match with Tournament Standings...");
+    saveCompletedMatchToStandings(match);
+  }, [match?.status, match?.fixtureId, match?.matchId, selectedFixtureId, drawnFixtures, revision]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      loadLatest();
+      if (selectedTournamentId) loadDrawFixtures(selectedTournamentId);
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
   }, [selectedTournamentId]);
 
   async function publishNext(nextSnapshot) {
@@ -178,25 +204,30 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
     }
   }
 
-  async function saveCompletedMatchToStandings() {
-    const tid = match.tournamentId || selectedTournamentId;
+  async function saveCompletedMatchToStandings(matchOverride = null) {
+    const targetMatch = matchOverride || match;
+    const tid = targetMatch.tournamentId || selectedTournamentId;
     if (!tid) return setStatusMsg("Select a tournament first.");
     const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const resolvedFixtureId =
       (uuidRe.test(String(selectedFixtureId || "")) && selectedFixtureId) ||
-      (uuidRe.test(String(match.fixtureId || "")) && match.fixtureId) ||
-      (uuidRe.test(String(match.matchId || "")) && match.matchId) ||
+      (uuidRe.test(String(targetMatch.fixtureId || "")) && targetMatch.fixtureId) ||
+      (uuidRe.test(String(targetMatch.matchId || "")) && targetMatch.matchId) ||
       "";
     if (!resolvedFixtureId) {
       return setStatusMsg("Select a drawn fixture from the dropdown first before saving to Tournament Standings.");
     }
+    if (savingFixtureRef.current) return;
+    savingFixtureRef.current = true;
     let token = "";
     try {
       token = sessionStorage.getItem("qclub_admin_access_token_v2") || "";
     } catch {}
-    const f1 = Number(match.player1?.frames || 0);
-    const f2 = Number(match.player2?.frames || 0);
-    const winnerId = f1 > f2 ? match.player1.id : f2 > f1 ? match.player2.id : null;
+    const f1 = Number(targetMatch.player1?.frames || 0);
+    const f2 = Number(targetMatch.player2?.frames || 0);
+    const winnerId =
+      targetMatch.winnerId ||
+      (f1 > f2 ? targetMatch.player1.id : f2 > f1 ? targetMatch.player2.id : null);
     try {
       const res = await fetch(`/api/snooker/v1/tournaments/draw/${encodeURIComponent(tid)}/complete-fixture`, {
         method: "POST",
@@ -206,19 +237,19 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
         },
         body: JSON.stringify({
           fixtureId: resolvedFixtureId,
-          matchId: match.matchId || resolvedFixtureId,
+          matchId: targetMatch.matchId || resolvedFixtureId,
           tableKey: key,
-          bestOfFrames: Number(match.bestOfFrames || 3),
-          player1Id: match.player1.id,
-          player1Name: match.player1.name,
-          player2Id: match.player2.id,
-          player2Name: match.player2.name,
+          bestOfFrames: Number(targetMatch.bestOfFrames || 3),
+          player1Id: targetMatch.player1.id,
+          player1Name: targetMatch.player1.name,
+          player2Id: targetMatch.player2.id,
+          player2Name: targetMatch.player2.name,
           score1: f1,
           score2: f2,
-          highestBreak1: Number(match.player1?.highestBreak || 0),
-          highestBreak2: Number(match.player2?.highestBreak || 0),
+          highestBreak1: Number(targetMatch.player1?.highestBreak || 0),
+          highestBreak2: Number(targetMatch.player2?.highestBreak || 0),
           winnerId,
-          completedBreaks: match.completedBreaks || [],
+          completedBreaks: targetMatch.completedBreaks || [],
         }),
       });
       const payload = await res.json();
@@ -226,7 +257,9 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
       setStatusMsg("Match result & breaks saved to Group Standings & TV!");
       loadDrawFixtures(tid);
     } catch (err) {
-      setStatusMsg(String(err.message || err));
+      setStatusMsg("Sync error: " + String(err.message || err));
+    } finally {
+      savingFixtureRef.current = false;
     }
   }
 
@@ -242,6 +275,9 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
   function dispatchAction(action) {
     const next = applySnookerScoringAction(match, { ...action, actor: admin ? "admin" : "staff" });
     publishNext(next);
+    if (match.status !== "completed" && next.status === "completed") {
+      saveCompletedMatchToStandings(next);
+    }
   }
 
   return (
@@ -299,11 +335,13 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
                 return;
               }
               setSelectedFixtureId(fid);
+              const activeTourney = tournaments.find((t) => t.id === selectedTournamentId);
               const fresh = createInitialSnookerMatchState({
                 matchId: f.id,
                 tournamentId: selectedTournamentId,
                 tableKey: key,
-                bestOfFrames: match.bestOfFrames || 3,
+                bestOfFrames: Number(f.bestOfFrames || activeTourney?.roundBestOf?.[f.stage] || activeTourney?.bestOf || match.bestOfFrames || 3),
+                redsTotal: Number(activeTourney?.reds || match.redsTotal || 15),
                 player1: { id: f.player1Id, name: playerNameMap[f.player1Id] || f.player1Id },
                 player2: { id: f.player2Id, name: playerNameMap[f.player2Id] || f.player2Id },
               });
@@ -347,8 +385,9 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
             <option value={3}>Best of 3</option>
             <option value={5}>Best of 5</option>
             <option value={7}>Best of 7</option>
+            <option value={9}>Best of 9</option>
           </select>
-          <button className="btn primary" onClick={saveCompletedMatchToStandings}>
+          <button className="btn primary" onClick={() => saveCompletedMatchToStandings()}>
             💾 Save Result to Standings
           </button>
         </section>
@@ -580,6 +619,49 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
                     }}
                   >
                     🏁 Complete Frame
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={matchDecided}
+                    onClick={() => {
+                      if (!confirm(`Concede current frame for ${match.activePlayer === 1 ? match.player1.name : match.player2.name}?`)) return;
+                      dispatchAction({ type: "CONCEDE_FRAME", playerSlot: match.activePlayer });
+                    }}
+                  >
+                    🏳️ Concede Frame
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={matchDecided}
+                    onClick={() => {
+                      const otherSlot = match.activePlayer === 1 ? 2 : 1;
+                      const winnerName = otherSlot === 1 ? match.player1.name : match.player2.name;
+                      if (!confirm(`Award match concession to ${winnerName}?`)) return;
+                      dispatchAction({ type: "CONCEDE_MATCH", winnerSlot: otherSlot });
+                    }}
+                  >
+                    🏆 Concede Match
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={matchDecided}
+                    onClick={() => {
+                      const otherSlot = match.activePlayer === 1 ? 2 : 1;
+                      const winnerName = otherSlot === 1 ? match.player1.name : match.player2.name;
+                      if (!confirm(`Award Walkover to ${winnerName}?`)) return;
+                      dispatchAction({ type: "WALKOVER", winnerSlot: otherSlot });
+                    }}
+                  >
+                    🚶 Walkover
+                  </button>
+                  <button
+                    className="btn"
+                    disabled={matchDecided}
+                    onClick={() =>
+                      dispatchAction({ type: match.status === "paused" ? "RESUME_MATCH" : "PAUSE_MATCH" })
+                    }
+                  >
+                    {match.status === "paused" ? "▶️ Resume" : "⏸️ Pause"}
                   </button>
                 </div>
               </>
@@ -1155,14 +1237,22 @@ export function TournamentLogisticsPage({ data, commit }) {
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               {[
                 { id: "auto", label: "📺 Auto (Smart Pro TV)" },
+                { id: "welcome", label: "🏛️ Welcome" },
+                { id: "registration", label: "📝 Registration" },
+                { id: "waiting_for_draw", label: "⏳ Waiting for Draw" },
                 { id: "draw", label: "🎰 Draw Ceremony" },
-                { id: "scores", label: "🎱 Live Scores & Stats" },
+                { id: "scores", label: "🎱 Live Scores" },
+                { id: "fixtures", label: "📅 Fixtures" },
+                { id: "knockout_bracket", label: "🏆 Knockout Bracket" },
+                { id: "leaderboard", label: "📊 Leaderboard" },
                 { id: "videos", label: "🎬 Intro Videos" },
+                { id: "match_results", label: "✅ Results" },
+                { id: "winner_presentation", label: "👑 Winner Presentation" },
               ].map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
-                  onClick={() => commit({ ...data, tvChannelMode: opt.id })}
+                  onClick={() => commit({ ...data, tvChannelMode: opt.id, tvTournamentId: activeTid || data?.tvTournamentId || "" })}
                   style={{
                     padding: "8px 14px",
                     borderRadius: 10,

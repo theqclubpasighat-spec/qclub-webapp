@@ -12,6 +12,11 @@ import CraXamDeleteAccountPage from "./components/CraXamDeleteAccountPage";
 import V2Home from "./v2-live/V2Home.jsx";
 import V2Food from "./v2-live/V2Food.jsx";
 import { V2FeedbackHub, V2LegalHub, V2Pricing, V2RulesHub } from "./v2-live/V2PublicInfo.jsx";
+import {
+  TournamentConfigModal,
+  TournamentSettlementModal,
+  TOURNAMENT_LIFECYCLE_STATES,
+} from "./components/tournament-manager-panel.jsx";
 
 // Supabase Cloud Sync helpers (implemented in src/cloud.js)
 import { cloudMissingVars, isCloudEnabled, subscribeState, writeState } from "./cloud";
@@ -11414,69 +11419,74 @@ committeeNotes: "",
 
 function Tournaments({ data, admin, commit }) {
   const tournaments = data.tournaments || [];
+  const [tab, setTab] = useState("all"); // all | upcoming | running | finished
+  const [modalMode, setModalMode] = useState(null); // null | { type: "create" } | { type: "edit", item }
+  const [settlementItem, setSettlementItem] = useState(null);
 
-  function addTournament() {
+  const filteredTournaments = useMemo(() => {
+    if (tab === "all") return tournaments;
+    const validIds = new Set(
+      TOURNAMENT_LIFECYCLE_STATES.filter((s) => s.group === tab).map((s) => s.id)
+    );
+    return tournaments.filter((t) => validIds.has(String(t?.status || "registration_open").toLowerCase()));
+  }, [tournaments, tab]);
+
+  function handleSaveModal(form) {
     if (!admin) return alert("Admin only");
-
-    const name = prompt("Tournament name:", "9 Ball Battle");
-    if (!name) return;
-
-    const month = prompt("Month:", monthKey());
-    if (!month) return;
-
-    const game = prompt("Game type (snooker/pool):", "Pool");
-    if (!game) return;
-
-    const registrationNote = prompt(
-      "Tournament description / timing note:",
-      "Tournament starts at 6:00 PM sharp. Fixtures will be generated shortly after registration closes."
-    );
-    if (registrationNote === null) return;
-
-    const balancedFormatTitle = prompt(
-      "Tournament format title:",
-      data.club?.balancedFormatTitle || "Q Club Balanced Match Format"
-    );
-    if (balancedFormatTitle === null) return;
-
-    const balancedFormatSubtitle = prompt(
-      "Tournament format subtitle:",
-      data.club?.balancedFormatSubtitle ||
-        "Structured for fair play, balanced competition, and a stronger tournament experience."
-    );
-    if (balancedFormatSubtitle === null) return;
-
-    const balancedFormatDescription = prompt(
-      "Tournament format description:",
-      data.club?.balancedFormatDescription ||
-        "This tournament uses player classification and handicap points to create fairer and more competitive matches across different playing standards."
-    );
-    if (balancedFormatDescription === null) return;
-
-    commit({
-      ...data,
-      tournaments: [
-        ...tournaments,
-        {
-          id: uid(),
-          name: name.trim(),
-          month: month.trim(),
-          game: tournamentGameKey(game),
-          format: "round_robin",
-          registrationNote: registrationNote.trim(),
-          balancedFormatTitle:
-            balancedFormatTitle.trim() || "Q Club Balanced Match Format",
-          balancedFormatSubtitle:
-            balancedFormatSubtitle.trim() ||
-            "Structured for fair play, balanced competition, and a stronger tournament experience.",
-          balancedFormatDescription:
-            balancedFormatDescription.trim() ||
-            "This tournament uses player classification and handicap points to create fairer and more competitive matches across different playing standards.",
-          participantIds: [],
-          matches: [],
+    if (modalMode?.type === "edit" && modalMode.item) {
+      const prev = modalMode.item;
+      const auditEntry = {
+        at: new Date().toISOString(),
+        actor: "admin",
+        action: "TOURNAMENT_RULES_UPDATED",
+        previous: {
+          status: prev.status,
+          reds: prev.reds,
+          entryFee: prev.entryFee,
+          tableChargeRate: prev.tableChargeRate,
+          tableChargeUnit: prev.tableChargeUnit,
+          roundBestOf: prev.roundBestOf,
         },
-      ],
-    });
+        next: {
+          status: form.status,
+          reds: form.reds,
+          entryFee: form.entryFee,
+          tableChargeRate: form.tableChargeRate,
+          tableChargeUnit: form.tableChargeUnit,
+          roundBestOf: form.roundBestOf,
+        },
+      };
+      commit({
+        ...data,
+        tournaments: tournaments.map((x) =>
+          x.id === prev.id
+            ? {
+                ...x,
+                ...form,
+                game: tournamentGameKey(form.game),
+                ruleAuditLog: [...(x.ruleAuditLog || []), auditEntry],
+              }
+            : x
+        ),
+      });
+    } else {
+      commit({
+        ...data,
+        tournaments: [
+          ...tournaments,
+          {
+            id: uid(),
+            ...form,
+            game: tournamentGameKey(form.game),
+            participantIds: [],
+            registrations: [],
+            matches: [],
+            ruleAuditLog: [{ at: new Date().toISOString(), actor: "admin", action: "TOURNAMENT_CREATED" }],
+          },
+        ],
+      });
+    }
+    setModalMode(null);
   }
 
   function deleteTournament(id) {
@@ -11489,79 +11499,70 @@ function Tournaments({ data, admin, commit }) {
     });
   }
 
-  function editTournament(id) {
-    if (!admin) return alert("Admin only");
-
-    const t = tournaments.find((x) => x.id === id);
-    if (!t) return;
-
-    const name = prompt("Edit name:", t.name || "");
-    if (name === null) return;
-
-    const month = prompt("Edit month:", t.month || "");
-    if (month === null) return;
-
-    const registrationNote = prompt(
-      "Edit tournament description / timing note:",
-      t.registrationNote ||
-        "Tournament starts at 6:00 PM sharp. Fixtures will be generated shortly after registration closes."
-    );
-    if (registrationNote === null) return;
-
-    commit({
-      ...data,
-      tournaments: tournaments.map((x) =>
-        x.id === id
-          ? {
-              ...x,
-              name: name.trim(),
-              month: month.trim(),
-              registrationNote: registrationNote.trim(),
-            }
-          : x
-      ),
-    });
-  }
-
   return (
     <>
       <PageShell
         title="Tournaments"
-        subtitle="Club tournaments and events"
+        subtitle="Club tournaments, lifecycle controls & financial settlement"
         right={
           admin ? (
-            <button className="btn primary" onClick={addTournament}>
-              + Add Tournament
+            <button className="btn primary" onClick={() => setModalMode({ type: "create" })}>
+              + Create Tournament
             </button>
           ) : null
         }
       />
 
       <div className="container">
-        {tournaments.length === 0 ? (
+        <div className="row" style={{ gap: 8, marginBottom: 14, flexWrap: "wrap" }}>
+          {[
+            { id: "all", label: "All" },
+            { id: "upcoming", label: "Upcoming" },
+            { id: "running", label: "Running" },
+            { id: "finished", label: "Finished" },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className={tab === t.id ? "btn primary" : "btn secondary"}
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {filteredTournaments.length === 0 ? (
           <div className="card">
-            <div className="muted">No tournaments created yet.</div>
+            <div className="muted">No tournaments in this view.</div>
           </div>
         ) : null}
 
         <div className="grid">
-          {tournaments.map((t) => (
+          {filteredTournaments.map((t) => (
             <div className="card cols-6" key={t.id}>
               <div className="row" style={{ justifyContent: "space-between" }}>
                 <div>
                   <h2 style={{ marginBottom: 6 }}>{t.name}</h2>
-                  <div className="badge">
-                    <span className="dot" />
-                    {t.month}
+                  <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                    <div className="badge">
+                      <span className="dot" />
+                      {t.month}
+                    </div>
+                    <div className="badge">
+                      {String(t.status || "registration_open").replace(/_/g, " ").toUpperCase()}
+                    </div>
                   </div>
                 </div>
 
                 {admin ? (
                   <div className="row">
-                    <button className="btn" onClick={() => editTournament(t.id)}>
+                    <button className="btn" onClick={() => setModalMode({ type: "edit", item: t })}>
                       Edit
                     </button>
-
+                    <button className="btn secondary" onClick={() => setSettlementItem(t)}>
+                      ₹ Finance
+                    </button>
                     <button className="btn danger" onClick={() => deleteTournament(t.id)}>
                       Delete
                     </button>
@@ -11570,7 +11571,7 @@ function Tournaments({ data, admin, commit }) {
               </div>
 
               <div className="muted" style={{ marginTop: 10 }}>
-                Game: {tournamentGameKey(t.game) === "pool" ? "Pool" : "Snooker"}
+                Game: {tournamentGameKey(t.game) === "pool" ? "Pool" : `${t.reds || 15}-Red Snooker`} • Format: {t.format || "knockout"} • Entry: ₹{t.entryFee ?? 3000}
               </div>
 
               <div
@@ -11600,11 +11601,32 @@ function Tournaments({ data, admin, commit }) {
                 <Link className="btn" to={`/leaderboard?id=${t.id}`}>
                   Leaderboard
                 </Link>
+                {admin ? (
+                  <Link className="btn secondary" to={`/tournament-draw?id=${t.id}`}>
+                    Draw of Lots
+                  </Link>
+                ) : null}
               </div>
             </div>
           ))}
         </div>
       </div>
+
+      {modalMode ? (
+        <TournamentConfigModal
+          initial={modalMode.item || null}
+          onSave={handleSaveModal}
+          onClose={() => setModalMode(null)}
+        />
+      ) : null}
+
+      {settlementItem ? (
+        <TournamentSettlementModal
+          tournament={settlementItem}
+          fixtures={settlementItem.matches || []}
+          onClose={() => setSettlementItem(null)}
+        />
+      ) : null}
     </>
   );
 }

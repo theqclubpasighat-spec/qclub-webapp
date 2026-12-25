@@ -4,7 +4,9 @@ import {
   calculateGroupStandings,
   computeTournamentBreakRecords,
   computeAutomaticPlayerStats,
+  advanceWinnerInFixtures,
 } from "../../lib/tournament-draw-helpers.js";
+import { calculateTournamentSettlement } from "../../lib/tournament-finance.js";
 
 /**
  * Strips private player fields (phone, email, notes) before returning
@@ -649,14 +651,55 @@ export async function handleTournamentDrawAndDisplayRoutes({
         return json(res, status, { ok: false, error: msg || "FIXTURE_COMPLETION_FAILED" });
       }
 
+      let advancedFixture = null;
+      if (typeof supabase.from === "function") {
+        try {
+          const activeDraw = await store.getActiveSession(tournamentId);
+          if (activeDraw?.fixtures?.length) {
+            const adv = advanceWinnerInFixtures(activeDraw.fixtures, v.fixtureId, v.winnerId);
+            if (adv.advancedFixture) {
+              await supabase
+                .from("tournament_draw_fixtures")
+                .update({
+                  player1_id: adv.advancedFixture.player1Id,
+                  player2_id: adv.advancedFixture.player2Id,
+                })
+                .eq("id", adv.advancedFixture.id);
+              advancedFixture = adv.advancedFixture;
+            }
+          }
+        } catch {
+          // Non-fatal if downstream advancement already occurred
+        }
+      }
+
       return json(res, 200, {
         ok: true,
         tournamentId,
         fixtureId: v.fixtureId,
         matchId: rpcResult?.matchId || v.matchId,
         idempotent: Boolean(rpcResult?.idempotent),
+        advancedFixtureId: advancedFixture?.id || null,
         saved: true,
       });
+    }
+
+    if (method === "GET" && action === "finance") {
+      const auth = await requireAuth(req, res, ["ADMIN", "STAFF"]);
+      if (!auth) return;
+      const [{ data: stateRow }, activeDraw] = await Promise.all([
+        supabase.from("qclub_state").select("state").eq("key", "main").single(),
+        store.getActiveSession(tournamentId),
+      ]);
+      const appState = stateRow?.state || {};
+      const tournament = (appState.tournaments || []).find((t) => t.id === tournamentId) || { id: tournamentId };
+      const settlement = calculateTournamentSettlement({
+        tournament,
+        registrations: tournament.registrations || [],
+        fixtures: activeDraw?.fixtures || [],
+        adjustments: tournament.financialAdjustments || [],
+      });
+      return json(res, 200, { ok: true, tournamentId, settlement });
     }
 
     if (method === "POST" && action === "claim-fixture") {
@@ -757,7 +800,10 @@ export async function handleTournamentDrawAndDisplayRoutes({
       t1: buildTableView("t1"),
       t2: buildTableView("t2"),
     };
-    const liveMatches = [liveTables.t1, liveTables.t2].filter((m) => m.player1 && m.player2);
+    const allTableSnapshots = [liveTables.t1, liveTables.t2].filter((m) => m.player1 && m.player2);
+    const liveMatches = allTableSnapshots.filter(
+      (m) => m.status !== "completed" && m.status !== "abandoned"
+    );
 
     const mappedDbBreaks = (dbBreaks || []).map((b) => ({
       matchId: b.match_id,
@@ -773,7 +819,7 @@ export async function handleTournamentDrawAndDisplayRoutes({
     const dbMatchIds = new Set(mappedDbBreaks.map((b) => b.matchId).filter(Boolean));
     const rawCompletedBreaks = [
       ...mappedDbBreaks,
-      ...liveMatches
+      ...allTableSnapshots
         .filter((m) => !dbMatchIds.has(m.matchId))
         .flatMap((m) => m.completedBreaks || []),
       ...(tournament?.completedBreaks || []).filter((b) => !dbMatchIds.has(b?.matchId)),
@@ -804,7 +850,7 @@ export async function handleTournamentDrawAndDisplayRoutes({
       player2: { id: f.player2Id, frames: f.score2, totalPoints: 0 },
     }));
 
-    const unsavedCompletedLiveMatches = liveMatches.filter(
+    const unsavedCompletedLiveMatches = allTableSnapshots.filter(
       (m) =>
         m.status === "completed" &&
         !completedFixtureIds.has(m.fixtureId) &&
