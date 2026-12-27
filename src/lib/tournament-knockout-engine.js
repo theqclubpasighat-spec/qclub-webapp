@@ -3,18 +3,9 @@
  *
  * Guarantees for ANY participant count N >= 2 (including 4..19 and larger):
  * - Exact N - 1 competitive matches across the entire bracket.
- * - Preliminary round when N is not a power of 2:
- *     P = highest power of 2 <= N
- *     preliminaryMatches = N - P  (using 2 * (N - P) players)
- *     byes = P - (N - P) = 2 * P - N  (advancing directly into the main round of P)
- *   Examples:
- *     12 players: P=8 -> 4 prelims, 4 byes (total competitive = 4 + 4 + 2 + 1 = 11)
- *     14 players: P=8 -> 6 prelims, 2 byes (total competitive = 6 + 4 + 2 + 1 = 13)
- *     15 players: P=8 -> 7 prelims, 1 bye  (total competitive = 7 + 4 + 2 + 1 = 14)
- *     16 players: P=16 -> 8 opening matches, 0 byes (total competitive = 15)
- *     17 players: P=16 -> 1 prelim, 15 byes (total competitive = 1 + 8 + 4 + 2 + 1 = 16)
- *     18 players: P=16 -> 2 prelims, 14 byes (total competitive = 2 + 8 + 4 + 2 + 1 = 17)
- *     19 players: P=16 -> 3 prelims, 13 byes (total competitive = 3 + 8 + 4 + 2 + 1 = 18)
+ * - Single canonical slot allocation: when `slots` (power-of-2 array with `null`
+ *   for byes) is provided by `executeKnockoutDraw`, fixtures are generated directly
+ *   from those exact slots so drawOrder, bye recipients, fixtures, and TV match 100%.
  */
 
 export const DEFAULT_ROUND_BEST_OF = {
@@ -36,7 +27,7 @@ export function stageForRoundSize(roundSize, isPreliminary = false) {
 
 export function resolveBestOfForStage(stage, roundBestOf = {}) {
   const cfg = { ...DEFAULT_ROUND_BEST_OF, ...(roundBestOf || {}) };
-  const raw = Number(cfg[stage] || (stage === "final" ? 5 : 3));
+  const raw = Number(cfg[stage] ?? (stage === "final" ? 5 : 3));
   return [1, 3, 5, 7, 9].includes(raw) ? raw : 3;
 }
 
@@ -67,111 +58,73 @@ export function computeKnockoutPlan(participantCount) {
 }
 
 /**
- * Generates full single-elimination fixtures with deterministic downstream links
- * (`feedsIntoRound`, `feedsIntoMatch`, `feedsIntoSlot`) and bye auto-advancement.
+ * Canonical bracket builder from an exact power-of-2 `slots` array (each entry
+ * is `{ id, ... }` or `null` for a bye). Every pair `(2*m, 2*m+1)` in Round 1
+ * feeds deterministically into Round 2 match `Math.floor(m/2)+1`, slot `(m%2)+1`.
  */
-export function buildSingleEliminationBracket(participants = [], { roundBestOf = {} } = {}) {
-  const list = (participants || []).filter((p) => p && p.id);
-  const n = list.length;
-  if (n < 2) return [];
+export function buildBracketFromSlots(slots = [], bracketSize = 0, { roundBestOf = {} } = {}) {
+  const size = bracketSize || slots.length;
+  if (size < 2 || (size & (size - 1)) !== 0) return [];
 
-  const plan = computeKnockoutPlan(n);
-  const p = plan.mainBracketSize;
-  const prelimCount = plan.preliminaryMatches;
+  const nonNullCount = slots.filter((s) => s && s.id).length;
+  if (nonNullCount < 2) return [];
+
+  const hasByes = nonNullCount < size;
   const fixtures = [];
+  const round1PairCount = size / 2;
+  const round1Stage = hasByes ? "preliminary" : stageForRoundSize(size, false);
+  const round1BestOf = resolveBestOfForStage(round1Stage, roundBestOf);
 
-  let roundNum = 1;
+  // Track bye winners so they are pre-populated into their exact Round 2 slots
+  const round2Prepopulated = new Map(); // key: `${matchNumber}:${slot}` -> playerId
 
-  // Build main-bracket Round-of-P entrant slots (size P):
-  // First `prelimCount` slots come from preliminary winners; remaining `P - prelimCount` are direct byes.
-  const mainRoundNum = prelimCount > 0 ? 2 : 1;
+  for (let m = 0; m < round1PairCount; m++) {
+    const p1 = slots[m * 2]?.id || null;
+    const p2 = slots[m * 2 + 1]?.id || null;
+    const isBye = (p1 && !p2) || (!p1 && p2);
+    const hasNext = size > 2;
+    const feedsIntoRound = hasNext ? 2 : null;
+    const feedsIntoMatch = hasNext ? Math.floor(m / 2) + 1 : null;
+    const feedsIntoSlot = hasNext ? (m % 2 === 0 ? 1 : 2) : null;
 
-  if (prelimCount > 0) {
-    const prelimPlayers = list.slice(0, prelimCount * 2);
-    const byePlayers = list.slice(prelimCount * 2);
-
-    // Create preliminary competitive matches
-    for (let m = 0; m < prelimCount; m++) {
-      const p1 = prelimPlayers[m * 2];
-      const p2 = prelimPlayers[m * 2 + 1];
-      const targetMainMatch = Math.floor(m / 2) + 1;
-      const targetMainSlot = m % 2 === 0 ? 1 : 2;
-      fixtures.push({
-        groupName: "Knockout Bracket",
-        stage: "preliminary",
-        roundNumber: roundNum,
-        matchNumber: m + 1,
-        player1Id: p1.id,
-        player2Id: p2.id,
-        isBye: false,
-        status: "scheduled",
-        winnerId: null,
-        bestOfFrames: resolveBestOfForStage("preliminary", roundBestOf),
-        feedsIntoRound: mainRoundNum,
-        feedsIntoMatch: targetMainMatch,
-        feedsIntoSlot: targetMainSlot,
-      });
+    if (isBye && hasNext) {
+      round2Prepopulated.set(`${feedsIntoMatch}:${feedsIntoSlot}`, p1 || p2);
     }
 
-    // Create explicit bye records for audit/display transparency (never billed, never competitive)
-    for (let b = 0; b < byePlayers.length; b++) {
-      const bp = byePlayers[b];
-      const slotPos = prelimCount + b;
-      const targetMainMatch = Math.floor(slotPos / 2) + 1;
-      const targetMainSlot = slotPos % 2 === 0 ? 1 : 2;
-      fixtures.push({
-        groupName: "Knockout Bracket",
-        stage: "preliminary",
-        roundNumber: roundNum,
-        matchNumber: prelimCount + b + 1,
-        player1Id: bp.id,
-        player2Id: null,
-        isBye: true,
-        status: "completed",
-        winnerId: bp.id,
-        bestOfFrames: 1,
-        feedsIntoRound: mainRoundNum,
-        feedsIntoMatch: targetMainMatch,
-        feedsIntoSlot: targetMainSlot,
-      });
-    }
-
-    roundNum += 1;
+    fixtures.push({
+      groupName: "Knockout Bracket",
+      stage: round1Stage,
+      roundNumber: 1,
+      matchNumber: m + 1,
+      player1Id: p1,
+      player2Id: p2,
+      isBye: Boolean(isBye),
+      status: isBye ? "completed" : "scheduled",
+      winnerId: isBye ? (p1 || p2) : null,
+      bestOfFrames: isBye ? 1 : round1BestOf,
+      feedsIntoRound,
+      feedsIntoMatch,
+      feedsIntoSlot,
+    });
   }
 
-  // Generate main bracket rounds from Round-of-P down to Final
-  let roundSize = p;
+  let roundNum = 2;
+  let roundSize = size / 2;
   while (roundSize >= 2) {
     const matchCount = roundSize / 2;
     const stage = stageForRoundSize(roundSize, false);
     const bestOfFrames = resolveBestOfForStage(stage, roundBestOf);
+    const hasNext = roundSize > 2;
 
     for (let m = 0; m < matchCount; m++) {
-      let p1Id = null;
-      let p2Id = null;
-
-      if (roundNum === 1) {
-        // Exact power-of-2 bracket (no preliminary round)
-        p1Id = list[m * 2]?.id || null;
-        p2Id = list[m * 2 + 1]?.id || null;
-      } else if (roundNum === 2 && prelimCount > 0) {
-        // Pre-populate bye recipients directly into Round 2 slots
-        const slot1Index = m * 2;
-        const slot2Index = m * 2 + 1;
-        if (slot1Index >= prelimCount) {
-          p1Id = list[prelimCount * 2 + (slot1Index - prelimCount)]?.id || null;
-        }
-        if (slot2Index >= prelimCount) {
-          p2Id = list[prelimCount * 2 + (slot2Index - prelimCount)]?.id || null;
-        }
-      }
-
-      const hasNext = roundSize > 2;
+      const matchNumber = m + 1;
+      const p1Id = roundNum === 2 ? round2Prepopulated.get(`${matchNumber}:1`) || null : null;
+      const p2Id = roundNum === 2 ? round2Prepopulated.get(`${matchNumber}:2`) || null : null;
       fixtures.push({
         groupName: "Knockout Bracket",
         stage,
         roundNumber: roundNum,
-        matchNumber: m + 1,
+        matchNumber,
         player1Id: p1Id,
         player2Id: p2Id,
         isBye: false,
@@ -192,6 +145,35 @@ export function buildSingleEliminationBracket(participants = [], { roundBestOf =
 }
 
 /**
+ * Generates full single-elimination fixtures from a list of participants when no
+ * pre-allocated `slots` array is provided (places preliminary matches first,
+ * followed by bye recipients).
+ */
+export function buildSingleEliminationBracket(participants = [], { roundBestOf = {} } = {}) {
+  const list = (participants || []).filter((p) => p && p.id);
+  const n = list.length;
+  if (n < 2) return [];
+
+  let bracketSize = 2;
+  while (bracketSize < n) bracketSize *= 2;
+  const byeCount = bracketSize - n;
+  const prelimPairs = bracketSize / 2 - byeCount;
+
+  const slots = new Array(bracketSize).fill(null);
+  let idx = 0;
+  for (let m = 0; m < prelimPairs; m++) {
+    slots[m * 2] = list[idx++];
+    slots[m * 2 + 1] = list[idx++];
+  }
+  for (let m = prelimPairs; m < bracketSize / 2; m++) {
+    slots[m * 2] = list[idx++];
+    slots[m * 2 + 1] = null;
+  }
+
+  return buildBracketFromSlots(slots, bracketSize, { roundBestOf });
+}
+
+/**
  * Pure, idempotent downstream advancement when a knockout fixture completes.
  * Never overwrites a downstream match that is already in_progress or completed.
  */
@@ -200,23 +182,9 @@ export function advanceWinnerInFixtures(fixtures = [], completedFixtureId, winne
   const completed = list.find((f) => f.id === completedFixtureId);
   if (!completed || !winnerId) return { fixtures: list, advancedFixture: null };
 
-  let targetRound = completed.feedsIntoRound;
-  let targetMatch = completed.feedsIntoMatch;
-  let targetSlot = completed.feedsIntoSlot;
-
-  // Fallback calculation if explicit link fields were not persisted on older rows
-  if (!targetRound || !targetMatch || !targetSlot) {
-    const sameRoundNonBye = list
-      .filter((f) => Number(f.roundNumber) === Number(completed.roundNumber) && !f.isBye)
-      .sort((a, b) => Number(a.matchNumber) - Number(b.matchNumber));
-    const idx = sameRoundNonBye.findIndex((f) => f.id === completed.id);
-    const nextRoundExists = list.some((f) => Number(f.roundNumber) === Number(completed.roundNumber) + 1);
-    if (idx >= 0 && nextRoundExists) {
-      targetRound = Number(completed.roundNumber) + 1;
-      targetMatch = Math.floor(idx / 2) + 1;
-      targetSlot = idx % 2 === 0 ? 1 : 2;
-    }
-  }
+  const targetRound = completed.feedsIntoRound;
+  const targetMatch = completed.feedsIntoMatch;
+  const targetSlot = completed.feedsIntoSlot;
 
   if (!targetRound || !targetMatch || !targetSlot) {
     return { fixtures: list, advancedFixture: null };

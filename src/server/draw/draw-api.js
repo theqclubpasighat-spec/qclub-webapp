@@ -601,26 +601,49 @@ export async function handleTournamentDrawAndDisplayRoutes({
       const auth = await requireAuth(req, res, ["ADMIN", "STAFF"]);
       if (!auth) return;
 
-      const validation = validateFixtureCompletionInput(req.body, auth);
+      let authoritativeBestOf = null;
+      if (typeof supabase.from === "function") {
+        const { data: fixRow } = await supabase
+          .from("tournament_draw_fixtures")
+          .select("table_number,claimed_table,best_of_frames")
+          .eq("id", req.body?.fixtureId || "")
+          .maybeSingle();
+        if (fixRow?.best_of_frames) {
+          authoritativeBestOf = Number(fixRow.best_of_frames);
+        }
+        const validationPre = validateFixtureCompletionInput(
+          {
+            ...req.body,
+            bestOfFrames: authoritativeBestOf || req.body?.bestOfFrames,
+          },
+          auth
+        );
+        if (!validationPre.ok) {
+          return json(res, validationPre.statusCode || 400, { ok: false, error: validationPre.error });
+        }
+        if (!validationPre.value.allowCorrection) {
+          const expectedUpper = validationPre.value.tableKey.toUpperCase();
+          if (fixRow?.table_number && String(fixRow.table_number).toUpperCase() !== expectedUpper) {
+            return json(res, 409, { ok: false, error: "FIXTURE_TABLE_MISMATCH" });
+          }
+          if (fixRow?.claimed_table && String(fixRow.claimed_table).toUpperCase() !== expectedUpper) {
+            return json(res, 409, { ok: false, error: "FIXTURE_CLAIMED_BY_OTHER_TABLE" });
+          }
+        }
+      }
+
+      const validation = validateFixtureCompletionInput(
+        {
+          ...req.body,
+          bestOfFrames: authoritativeBestOf || req.body?.bestOfFrames,
+        },
+        auth
+      );
       if (!validation.ok) {
         return json(res, validation.statusCode || 400, { ok: false, error: validation.error });
       }
 
       const v = validation.value;
-      if (typeof supabase.from === "function" && !v.allowCorrection) {
-        const { data: fixRow } = await supabase
-          .from("tournament_draw_fixtures")
-          .select("table_number,claimed_table")
-          .eq("id", v.fixtureId)
-          .maybeSingle();
-        const expectedUpper = v.tableKey.toUpperCase();
-        if (fixRow?.table_number && String(fixRow.table_number).toUpperCase() !== expectedUpper) {
-          return json(res, 409, { ok: false, error: "FIXTURE_TABLE_MISMATCH" });
-        }
-        if (fixRow?.claimed_table && String(fixRow.claimed_table).toUpperCase() !== expectedUpper) {
-          return json(res, 409, { ok: false, error: "FIXTURE_CLAIMED_BY_OTHER_TABLE" });
-        }
-      }
 
       const { data: rpcResult, error: rpcErr } = await supabase.rpc("qclub_complete_and_advance_fixture", {
         p_tournament_id: tournamentId,

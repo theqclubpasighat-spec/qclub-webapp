@@ -1,40 +1,30 @@
 # TOURNAMENT_RELEASE_READINESS.md — Pre-Production Acceptance Report
 
-**Recommendation:** **NO-GO (HOLD PRODUCTION DEPLOYMENT)** until the 3 gated environment/hardware items below are executed in an isolated staging Supabase project and verified on physical club hardware.
+**Recommendation:** **NO-GO (HOLD PRODUCTION DEPLOYMENT)** until staging Supabase RLS/multi-client concurrency, multi-session browser E2E, and physical club TV acceptance are completed.
 
 ## 1. Release Identification
 - **GitHub Branch:** `https://github.com/theqclubpasighat-spec/qclub-webapp/tree/feature/tournament-draw-engine`
-- **Previous Audited Commit:** `14e61ce38a94e8b71965b2c9c86646e369946720`
-- **Vercel Preview URL (Non-Production):** `https://qclub-webapp-9vl0dqqqi-theqclubpasighat-1399s-projects.vercel.app` (`dpl_9AvdeCQkaaBVgLAUxqACxWmwjG8m`)
+- **Previous Audited Commit:** `f0b4663dcb90fa26dc87d5ab49b0f2478754c942`
+- **Forward Migration:** `supabase/migrations/20261227000000_tournament_draw_session_v2.sql`
 - **Production Status:** **UNTOUCHED** (`https://www.theqclubpasighat.com/version.json` remains `qclub-1798047861116`).
 
-## 2. Independent Audit Defect Closure (`P0-01` through `P1-09`)
-| Audit ID | Defect | Fix Implemented | Verification |
+## 2. Re-Audit Blocker Closure (`P0-10` through `P1-15`)
+| Audit ID | Blocker | Fix Implemented | Verification |
 |---|---|---|---|
-| `P0-01` | Missing `useRef` import in `snooker-tournament-display.jsx` | Added `useRef` to React import; audited all edited components | `tests/tournament-component-render.test.mjs` renders `SnookerMatchScorerPage` (`t1` & `t2`), `TournamentLogisticsPage`, `TournamentLiveDisplayPage`, `TvProBroadcastPage`, `BlackBallDrawCanvas`, `TournamentSettlementModal` via `react-dom/server` (`2/2` pass) |
-| `P0-02` | `draw-api.js` called `qclub_complete_tournament_fixture` + separate suppressed JS update; `feeds_into_*` missing from `loadGroupsAndFixtures` | Wired `complete-fixture` to `qclub_complete_and_advance_fixture`; mapped `bestOfFrames`, `feedsIntoRound`, `feedsIntoMatch`, `feedsIntoSlot` in `loadGroupsAndFixtures`; SQL RPC differentiates final, group, missing/invalid metadata, already advanced, conflicting player, and started downstream match | `tests/tournament-reliability-qa.test.mjs` verifies `qclub_complete_and_advance_fixture` call & error mapping; live SQL execution `BLOCKED` locally (no `docker`/`psql`/`supabase` CLI) |
-| `P0-03` | Resubmitting Frame 1 `COMPLETE_FRAME` when Frame 2 had points incorrectly completed Frame 2 | Added `operationId`, `matchId`, `tableKey`, `frameNumber`, `frameKey` validation + `processedOperationIds` + `frameKey` history check on `COMPLETE_FRAME` & `CONCEDE_FRAME` | Exact 6-step BO5 test added in `tests/tournament-e2e-simulations.test.mjs` (`PASS`) |
-| `P0-04` | Withdrawn player's payment erased while refund was deducted (`net=0` instead of `3000`) | Separated gross collection from participation/withdrawal; removed silent clamping to `0` and exposed `negativeCollectionAnomaly` | `P0-04` test in `tests/tournament-e2e-simulations.test.mjs` (`PASS`: `gross=6000`, `refunds=3000`, `net=3000`, negative anomaly surfaced) |
-| `P0-05` | Order-dependent payment deduplication (`[pending, paid]` vs `[paid, pending]`) | Precedence-based registration state merging (`paid > partial > pending > unpaid`) + distinct `paymentId` / `refundId` transaction tracking | `P0-05` test in `tests/tournament-e2e-simulations.test.mjs` (`PASS`: both orders yield `3000`, multiple payments supported) |
-| `P1-06` | `reconciledMatchKeysRef` permanently suppressed retries after failure | Replaced with `reconcileState` (`idle`/`pending`/`in_flight`/`confirmed`/`failed`/`retry_scheduled`), bounded 3-attempt backoff, `online` reset, and `isAdminCorrection` guard | Code inspected & SSR-rendered; live network-drop browser E2E `IMPLEMENTED BUT UNTESTED` |
-| `P1-07` | Stateless financial calculator | Added `createLockedSettlementSnapshot`, `settlementHistory` persistence on tournament state, `Confirm & Lock Settlement` UI, and `roundingRemainder` | `TournamentSettlementModal` SSR-rendered & `createLockedSettlementSnapshot` unit-tested |
-| `P0-08` | Vercel preview shares production Supabase env | Withheld mutating browser/DB tests against preview; local unit/SSR tests run 100% offline with zero Supabase writes | Confirmed `PROD_VERSION=qclub-1798047861116` untouched; isolated staging Supabase branch required for mutating E2E |
-| `P1-09` | Black Ball Draw provisional status | Preserved provisional canvas; explicitly noted non-equivalence pending comparison with private rehearsal source package | `BlackBallDrawCanvas` SSR-rendered |
+| `P0-10` | `qclub_create_draw_session` omitted `best_of_frames`, `feeds_into_round`, `feeds_into_match`, `feeds_into_slot`, `completion_type`, and `stage` CHECK rejected `preliminary`/`round_of_32` | Added forward migration `20261227000000_tournament_draw_session_v2.sql` widening `stage`/`status` CHECK constraints and replacing `qclub_create_draw_session` (preserving exact 11-arg signature) | Executed all 6 migrations in `@electric-sql/pglite`: `4, 8 (BO7 Final), 13, 16, 19` player lifecycles persisted 100% of progression links & `best_of_frames` and crowned champions (`PASS`) |
+| `P0-11` | `generateKnockoutFixtures` discarded `slots` bye placement and rebuilt compressed array | Added `buildBracketFromSlots(slots, bracketSize)` in `tournament-knockout-engine.js` so `drawOrder`, bye recipients, Round 2 pre-populated slots, and fixtures share one canonical allocation | `P0-11 & P0-12` test across `N = 4..19` x 3 random secrets (`PASS`) |
+| `P0-12` | `executeKnockoutDraw` ignored `config.roundBestOf` (`final: 7`) and `complete-fixture` trusted client `bestOfFrames` | Passed `roundBestOf` into `generateKnockoutFixtures`; `draw-api.js` validates against authoritative DB `fixRow.best_of_frames` | Verified `final: 7` persisted in PostgreSQL (`best_of_frames = 7`) and enforced end-to-end (`PASS`) |
+| `P0-13` | `calculateTournamentSettlement` double-counted `reg.amountPaid` + `paymentEvents` (`6000` vs `3000`) | Made `paymentEvents` canonical per player; `reg.amountPaid` used only as historical fallback when a player has zero `paymentEvents`; flags `reconciliationWarning` on mismatch | `P0-13` test (`3000`, not `6000`, `PASS`) |
+| `P0-14` | Failed/pending/cancelled/reversed `paymentEvents` counted as collections | Restricted `grossCollection` strictly to `CONFIRMED_TX_STATUSES` (`paid`, `succeeded`, `success`, `confirmed`, `completed`) | `P0-14` test (`0`, not `3000`, `PASS`) |
+| `P1-15` | Partial payments (`500` of `3000`) counted as `paidParticipants = 1` | Separated `fullyPaidParticipants`, `partiallyPaidParticipants`, `unpaidParticipants`, `withdrawnParticipants`, `refundedParticipants`, `waivedParticipants`, and `outstandingAmount` | `P1-15` test (`fullyPaid=0`, `partial=1`, `outstanding=2500`, `PASS`) |
 
-## 3. Automated Test Summary (`64 / 64` Passing)
-- `tests/tournament-component-render.test.mjs`: `2 / 2` pass
-- `tests/tournament-e2e-simulations.test.mjs`: `8 / 8` pass (includes `N=4..19`, `P0-03`, `P0-04`, `P0-05`, `P1-07`)
-- `tests/snooker-match-rules.test.mjs`: `7 / 7` pass
-- `tests/tournament-draw-engine.test.mjs`: `10 / 10` pass
-- `tests/tournament-reliability-qa.test.mjs`: `6 / 6` pass
-- `tests/tournament-consolidation-qa.test.mjs`: `4 / 4` pass
-- `tests/ai-commentary-engine.test.mjs`: `5 / 5` pass
-- `tests/security-foundation.test.mjs`: `18 / 18` pass
-- `tests/production-route-registry.test.mjs`: `4 / 4` pass
-- **Build:** `npm run build` (`vite build`, `4.29s`, exit code `0`).
+## 3. Automated Test & PGlite DB Results (`68 / 68` Passing)
+- `tests/tournament-pglite-db.test.mjs` (`2 / 2` pass): Real PostgreSQL (`@electric-sql/pglite`) execution of all 6 migrations, full `4, 8 (BO7 Final), 13, 16, 19` lifecycles, idempotent retry, rollback on intentional failure, redraw (`qclub_cancel_and_redraw`), and group-stage compatibility.
+- `tests/tournament-component-render.test.mjs` (`2 / 2` pass): React SSR render checks (`SnookerMatchScorerPage` T1/T2, `TvProBroadcastPage`, `BlackBallDrawCanvas`, `TournamentSettlementModal`).
+- `tests/tournament-e2e-simulations.test.mjs` (`10 / 10` pass): `N=4..19` brackets, `P0-03` BO5 replay, `P0-04`..`P0-14`, `P1-15` regressions.
+- All `snooker-match-rules` (`7/7`), `tournament-draw-engine` (`10/10`), `tournament-reliability-qa` (`6/6`), `tournament-consolidation-qa` (`4/4`), `ai-commentary-engine` (`5/5`), `security-foundation` (`18/18`), and `production-route-registry` (`4/4`) tests pass.
 
-## 4. Remaining Unverified Items (Why Recommendation Is `NO-GO`)
-1. **Isolated PostgreSQL / Staging DB Execution (`BLOCKED` locally):** `docker`, `psql`, and `supabase` CLI are not installed on this workstation. `20261225000000_tournament_engine_v2.sql` and `qclub_complete_and_advance_fixture` must be executed against an isolated staging Supabase project/branch.
-2. **Multi-Session Live Browser E2E (`IMPLEMENTED BUT UNTESTED`):** `playwright` is not installed locally and Vercel preview shares production Supabase; mutating multi-session browser tests (`4, 8, 13, 16, 19` players) must run against an isolated staging Supabase environment.
-3. **Physical Club Hardware Test:** 55-inch Visio Google TV, club laptop, HDMI monitor, and JBL 310 speaker verification by owner.
-4. **Black Ball Draw Comparison:** Private rehearsal source package review.
+## 4. Remaining Unverified Layers (Distinct from PGlite)
+1. **Full Supabase RLS & Multi-Client Concurrency:** PGlite runs single-process without Supabase PostgREST/Auth RLS enforcement or real network latency.
+2. **Multi-Session Live Browser E2E:** Playwright multi-tab browser verification (`Admin`, `T1`, `T2`, `Spectator`, `TV`) against an isolated staging Supabase project.
+3. **Physical Club Hardware & Black Ball Rehearsal Comparison:** Club 55" TV, laptop, HDMI monitor, JBL speaker, and comparison with the private Black Ball rehearsal source.

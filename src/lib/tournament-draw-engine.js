@@ -317,7 +317,13 @@ function executeKnockoutDraw({
     }
   }
 
-  const fixtures = assignRandomTables(generateKnockoutFixtures(slots, bracketSize), secretHex, seedContext);
+  const fixtures = assignRandomTables(
+    generateKnockoutFixtures(slots, bracketSize, {
+      roundBestOf: config?.roundBestOf || {},
+    }),
+    secretHex,
+    seedContext
+  );
 
   return {
     drawMode: "knockout",
@@ -387,6 +393,10 @@ export function verifyDrawResult({
       player1Id: f.player1Id || null,
       player2Id: f.player2Id || null,
       isBye: Boolean(f.isBye),
+      bestOfFrames: f.bestOfFrames !== undefined ? Number(f.bestOfFrames) : undefined,
+      feedsIntoRound: f.feedsIntoRound ?? undefined,
+      feedsIntoMatch: f.feedsIntoMatch ?? undefined,
+      feedsIntoSlot: f.feedsIntoSlot ?? undefined,
     }));
   const fixturesMatches = fixtures
     ? canonicalJson(normalizeFixtures(recomputed.fixtures)) === canonicalJson(normalizeFixtures(fixtures))

@@ -7,6 +7,7 @@
  */
 
 import {
+  buildBracketFromSlots,
   buildSingleEliminationBracket,
   advanceWinnerInFixtures,
   computeKnockoutPlan,
@@ -15,6 +16,7 @@ import {
 } from "./tournament-knockout-engine.js";
 
 export {
+  buildBracketFromSlots,
   buildSingleEliminationBracket,
   advanceWinnerInFixtures,
   computeKnockoutPlan,
@@ -188,7 +190,13 @@ export function generateGroupRoundRobinFixtures(groupName, members) {
   return fixtures;
 }
 
-export function generateKnockoutFixtures(slots, _bracketSize, options = {}) {
+export function generateKnockoutFixtures(slots, bracketSize, options = {}) {
+  const size = Number(bracketSize || slots?.length || 0);
+  if (size >= 2 && (size & (size - 1)) === 0 && Array.isArray(slots) && slots.length === size) {
+    return buildBracketFromSlots(slots, size, {
+      roundBestOf: options?.roundBestOf || {},
+    });
+  }
   const realPlayers = (slots || []).filter((s) => s && s.id);
   return buildSingleEliminationBracket(realPlayers, {
     roundBestOf: options?.roundBestOf || {},

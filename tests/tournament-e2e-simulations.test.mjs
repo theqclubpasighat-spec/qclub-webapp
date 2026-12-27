@@ -13,6 +13,7 @@ import {
   calculateTournamentSettlement,
   createLockedSettlementSnapshot,
 } from "../src/lib/tournament-finance.js";
+import { executeCryptographicDraw } from "../src/lib/tournament-draw-engine.js";
 
 function makePlayers(n) {
   return Array.from({ length: n }, (_, i) => ({
@@ -231,7 +232,8 @@ test("Financial edge cases: duplicate payments, refunds, per-match billing, nega
     ],
   });
 
-  assert.equal(res.paidParticipants, 2);
+  assert.equal(res.fullyPaidParticipants, 1);
+  assert.equal(res.partiallyPaidParticipants, 1);
   assert.equal(res.unpaidParticipants, 1);
   assert.equal(res.confirmedNetCollection, 3500); // 3000 + 1500 - 1000
   assert.equal(res.chargeableMatches, 2);
@@ -360,4 +362,83 @@ test("P0-05: Payment reconciliation is order-independent and supports multiple l
   assert.equal(multiPay.cashCollected, 1500);
   assert.equal(multiPay.upiCollected, 1500);
   assert.equal(multiPay.confirmedNetCollection, 3000);
+});
+
+test("P0-11 & P0-12: Canonical bye consistency for N=4..19 across random draws and roundBestOf final:7", () => {
+  for (let n = 4; n <= 19; n++) {
+    for (let trial = 0; trial < 3; trial++) {
+      const secretHex = `${String(n).padStart(2, "0")}${String(trial).padStart(2, "0")}`.repeat(16);
+      const players = makePlayers(n);
+      const draw = executeCryptographicDraw({
+        tournamentId: `t_canon_${n}_${trial}`,
+        secretHex,
+        participants: players,
+        config: { drawMode: "knockout", roundBestOf: { final: 7 } },
+      });
+
+      // Every player appears exactly once in drawOrder
+      assert.equal(draw.drawOrder.length, n);
+      const seenOrder = new Set(draw.drawOrder.map((d) => d.playerId));
+      assert.equal(seenOrder.size, n);
+
+      // Actual bye recipients in fixtures match Round 1 bye fixtures and Round 2 pre-populated slots
+      const r1 = draw.fixtures.filter((f) => f.roundNumber === 1);
+      const byes = r1.filter((f) => f.isBye);
+      const comp = draw.fixtures.filter((f) => !f.isBye);
+      assert.equal(comp.length, n - 1);
+
+      const finalFix = draw.fixtures.find((f) => f.stage === "final");
+      assert.equal(finalFix.bestOfFrames, 7, `N=${n} Final must respect roundBestOf.final = 7`);
+
+      for (const b of byes) {
+        assert.ok(b.winnerId);
+        const r2 = draw.fixtures.find((f) => f.roundNumber === 2 && f.matchNumber === b.feedsIntoMatch);
+        const slotVal = b.feedsIntoSlot === 1 ? r2.player1Id : r2.player2Id;
+        assert.equal(slotVal, b.winnerId, `N=${n} bye recipient must match Round 2 slot`);
+      }
+
+      // Replay must match identically
+      const replay = executeCryptographicDraw({
+        tournamentId: `t_canon_${n}_${trial}`,
+        secretHex,
+        participants: players,
+        config: { drawMode: "knockout", roundBestOf: { final: 7 } },
+      });
+      assert.deepEqual(replay.drawOrder, draw.drawOrder);
+      assert.deepEqual(replay.fixtures, draw.fixtures);
+    }
+  }
+});
+
+test("P0-13, P0-14, P1-15: Canonical paymentEvents dedupe, failed payment exclusion, and partial payment counts", () => {
+  // P0-13: registration summary + paymentEvent for same player must NOT double count
+  const p013 = calculateTournamentSettlement({
+    tournament: { entryFee: 3000 },
+    registrations: [{ playerId: "p", amountPaid: 3000, paymentStatus: "paid" }],
+    paymentEvents: [{ playerId: "p", paymentId: "cash1", amount: 3000 }],
+  });
+  assert.equal(p013.confirmedNetCollection, 3000);
+
+  // P0-14: failed / pending / cancelled / reversed payments must NOT inflate collections
+  const p014 = calculateTournamentSettlement({
+    tournament: { entryFee: 3000 },
+    paymentEvents: [
+      { playerId: "p", paymentId: "pay1", amount: 3000, status: "failed" },
+      { playerId: "p2", paymentId: "pay2", amount: 3000, status: "pending" },
+      { playerId: "p3", paymentId: "pay3", amount: 3000, status: "cancelled" },
+      { playerId: "p4", paymentId: "pay4", amount: 3000, status: "reversed" },
+    ],
+  });
+  assert.equal(p014.confirmedNetCollection, 0);
+
+  // P1-15: partial payment must NOT count as fully paid
+  const p115 = calculateTournamentSettlement({
+    tournament: { entryFee: 3000 },
+    registrations: [{ playerId: "p", amountPaid: 500, paymentStatus: "partial" }],
+  });
+  assert.equal(p115.fullyPaidParticipants, 0);
+  assert.equal(p115.partiallyPaidParticipants, 1);
+  assert.equal(p115.paidParticipants, 0);
+  assert.equal(p115.unpaidParticipants, 0);
+  assert.equal(p115.outstandingAmount, 2500);
 });

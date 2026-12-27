@@ -2,18 +2,26 @@
  * Q Club Tournament Financial & Settlement Engine
  *
  * Strictly isolated from QClubLedger commercial hourly billing.
- * Separates participant/registration identity, payment transaction identity,
- * and refund transaction identity so calculations are 100% deterministic
- * regardless of array/webhook ordering, never erase historical collections on
- * withdrawal, and never silently clamp negative net collections to zero.
+ * - P0-13: Canonical transaction source (`paymentEvents` supersedes `reg.amountPaid`
+ *   for any player with explicit payment events; `reg.amountPaid` is fallback only
+ *   for historical registration-only records).
+ * - P0-14: Only verified successful payments contribute to `grossCollection`;
+ *   failed, pending, cancelled, reversed, and void events are excluded.
+ * - P1-15: Separate counts for `fullyPaidParticipants`, `partiallyPaidParticipants`,
+ *   `unpaidParticipants`, `withdrawnParticipants`, `refundedParticipants`,
+ *   `waivedParticipants`, and exact `outstandingAmount`.
  */
 
-const STATUS_RANK = {
+const REG_STATUS_RANK = {
   unpaid: 0,
   pending: 1,
   partial: 2,
-  paid: 3,
+  waived: 3,
+  paid: 4,
 };
+
+const CONFIRMED_TX_STATUSES = new Set(["paid", "succeeded", "success", "confirmed", "completed"]);
+const IGNORED_TX_STATUSES = new Set(["failed", "pending", "cancelled", "canceled", "reversed", "void"]);
 
 export function calculateTournamentSettlement({
   tournament = {},
@@ -33,7 +41,6 @@ export function calculateTournamentSettlement({
   const runnerUpPct = Math.max(0, Math.min(100 - winnerPct, Number(tournament?.runnerUpPct ?? 30)));
 
   // 1. Order-independent registration state reconciliation
-  // Keyed by registrationId || playerId || index; merges status deterministically (paid > partial > pending > unpaid).
   const regMap = new Map();
   const explicitPayments = [];
   const explicitRefunds = [];
@@ -43,36 +50,43 @@ export function calculateTournamentSettlement({
     const key = String(reg.registrationId || reg.playerId || reg.id || `anon_${idx}`).trim();
     const prev = regMap.get(key) || {
       key,
-      playerId: reg.playerId || reg.id || key,
+      playerId: String(reg.playerId || reg.id || key).trim(),
       paymentStatus: "unpaid",
       paymentMethod: "cash",
       amountPaid: 0,
       withdrawn: false,
+      waived: false,
       refundAmount: 0,
     };
 
     const rawStatus = String(reg.paymentStatus || "").toLowerCase();
-    const paidAmt = Math.max(0, Number(reg.amountPaid ?? (rawStatus === "paid" ? entryFee : 0)) || 0);
-    const derivedStatus =
-      rawStatus === "paid" || paidAmt >= entryFee
-        ? paidAmt > 0
+    const isWaived = rawStatus === "waived" || rawStatus === "complimentary" || Boolean(reg.waived);
+    const isFailedOrPending = rawStatus === "failed" || rawStatus === "pending" || rawStatus === "cancelled";
+    const paidAmt = isFailedOrPending
+      ? 0
+      : Math.max(0, Number(reg.amountPaid ?? (rawStatus === "paid" ? entryFee : 0)) || 0);
+
+    const derivedStatus = isWaived
+      ? "waived"
+      : rawStatus === "paid" || (entryFee > 0 && paidAmt >= entryFee)
+        ? paidAmt > 0 || entryFee === 0
           ? "paid"
-          : rawStatus || "unpaid"
+          : "unpaid"
         : paidAmt > 0
           ? "partial"
           : rawStatus || "unpaid";
 
-    const prevRank = STATUS_RANK[prev.paymentStatus] ?? 0;
-    const nextRank = STATUS_RANK[derivedStatus] ?? 0;
+    const prevRank = REG_STATUS_RANK[prev.paymentStatus] ?? 0;
+    const nextRank = REG_STATUS_RANK[derivedStatus] ?? 0;
 
-    // If this entry carries a distinct payment transaction reference, record it as an explicit payment tx
     const payRef = String(reg.paymentRef || reg.transactionId || reg.orderId || "").trim();
-    if (payRef && paidAmt > 0) {
+    if (payRef && paidAmt > 0 && !isFailedOrPending) {
       explicitPayments.push({
         paymentId: payRef,
-        playerId: reg.playerId || key,
+        playerId: String(reg.playerId || key).trim(),
         method: reg.paymentMethod || "cash",
         amount: paidAmt,
+        status: "confirmed",
       });
     }
 
@@ -81,8 +95,9 @@ export function calculateTournamentSettlement({
     if (refId && refAmt > 0) {
       explicitRefunds.push({
         refundId: refId,
-        playerId: reg.playerId || key,
+        playerId: String(reg.playerId || key).trim(),
         amount: refAmt,
+        reversed: Boolean(reg.refundReversed),
       });
     }
 
@@ -92,61 +107,108 @@ export function calculateTournamentSettlement({
       paymentMethod: nextRank >= prevRank && reg.paymentMethod ? reg.paymentMethod : prev.paymentMethod,
       amountPaid: payRef ? prev.amountPaid : Math.max(prev.amountPaid, paidAmt),
       withdrawn: prev.withdrawn || Boolean(reg.withdrawn),
+      waived: prev.waived || isWaived,
       refundAmount: refId ? prev.refundAmount : Math.max(prev.refundAmount, refAmt),
     });
   });
 
-  // 2. Collect gross payments (both from explicit paymentEvents/refs and registration records)
-  // Historical collections are NEVER erased when withdrawn === true.
+  // 2. Canonical payment event processing (P0-13 + P0-14)
   let cashCollected = 0;
   let upiCollected = 0;
   let cashfreeCollected = 0;
-  let paidParticipants = 0;
-  let unpaidParticipants = 0;
-  let activeRegistrationsCount = 0;
-
   const seenPaymentIds = new Set();
-  const allPayments = [
+  const confirmedByPlayer = new Map(); // playerId -> total confirmed via paymentEvents
+  const playersWithPaymentEvents = new Set();
+
+  const normalizedEvents = [
     ...explicitPayments,
     ...(paymentEvents || []).map((p, i) => ({
       paymentId: String(p?.paymentId || p?.paymentRef || p?.transactionId || p?.id || `pe_${i}`),
-      playerId: p?.playerId || "",
+      playerId: String(p?.playerId || "").trim(),
       method: p?.method || p?.paymentMethod || "cash",
       amount: Math.max(0, Number(p?.amount || 0) || 0),
+      status: String(p?.status || "confirmed").toLowerCase(),
     })),
   ];
 
-  for (const tx of allPayments) {
+  for (const tx of normalizedEvents) {
+    if (tx.playerId) playersWithPaymentEvents.add(tx.playerId);
+    if (IGNORED_TX_STATUSES.has(tx.status) || !CONFIRMED_TX_STATUSES.has(tx.status)) {
+      continue;
+    }
     if (!tx.amount || seenPaymentIds.has(tx.paymentId)) continue;
     seenPaymentIds.add(tx.paymentId);
+
     const m = String(tx.method || "cash").toLowerCase();
     if (m === "upi") upiCollected += tx.amount;
     else if (m === "cashfree") cashfreeCollected += tx.amount;
     else cashCollected += tx.amount;
+
+    if (tx.playerId) {
+      confirmedByPlayer.set(tx.playerId, (confirmedByPlayer.get(tx.playerId) || 0) + tx.amount);
+    }
   }
+
+  // Fallback ONLY for historical registration-only records that have zero paymentEvents
+  let reconciliationWarning = false;
+  for (const r of regMap.values()) {
+    if (r.amountPaid > 0) {
+      if (playersWithPaymentEvents.has(r.playerId)) {
+        // Canonical paymentEvents already exist for this player — do NOT double count!
+        const evSum = confirmedByPlayer.get(r.playerId) || 0;
+        if (evSum !== r.amountPaid) reconciliationWarning = true;
+      } else {
+        const m = String(r.paymentMethod || "cash").toLowerCase();
+        if (m === "upi") upiCollected += r.amountPaid;
+        else if (m === "cashfree") cashfreeCollected += r.amountPaid;
+        else cashCollected += r.amountPaid;
+        confirmedByPlayer.set(r.playerId, (confirmedByPlayer.get(r.playerId) || 0) + r.amountPaid);
+      }
+    }
+  }
+
+  // 3. Separate participant classification counts (P1-15)
+  let fullyPaidParticipants = 0;
+  let partiallyPaidParticipants = 0;
+  let unpaidParticipants = 0;
+  let withdrawnParticipants = 0;
+  let waivedParticipants = 0;
+  let activeRegistrationsCount = 0;
+  let outstandingAmount = 0;
 
   for (const r of regMap.values()) {
-    if (!r.withdrawn) {
-      activeRegistrationsCount += 1;
-      if (r.paymentStatus === "paid" || r.amountPaid > 0) paidParticipants += 1;
-      else unpaidParticipants += 1;
+    if (r.withdrawn) {
+      withdrawnParticipants += 1;
+      continue;
     }
-    // Add registration-level payment if not already accounted for via explicit paymentRef
-    if (r.amountPaid > 0) {
-      const m = String(r.paymentMethod || "cash").toLowerCase();
-      if (m === "upi") upiCollected += r.amountPaid;
-      else if (m === "cashfree") cashfreeCollected += r.amountPaid;
-      else cashCollected += r.amountPaid;
+    activeRegistrationsCount += 1;
+    if (r.waived) {
+      waivedParticipants += 1;
+      continue;
+    }
+    const playerPaid = confirmedByPlayer.get(r.playerId) || 0;
+    if (entryFee > 0 && playerPaid >= entryFee) {
+      fullyPaidParticipants += 1;
+    } else if (entryFee === 0 && r.paymentStatus === "paid") {
+      fullyPaidParticipants += 1;
+    } else if (playerPaid > 0) {
+      partiallyPaidParticipants += 1;
+      outstandingAmount += Math.max(0, entryFee - playerPaid);
+    } else {
+      unpaidParticipants += 1;
+      outstandingAmount += entryFee;
     }
   }
 
-  // 3. Collect refunds deterministically (dedupe by refundId, support reversed refunds)
+  // 4. Refunds (deduped by refundId, supports reversed refunds)
   let refundsTotal = 0;
   const seenRefundIds = new Set();
+  const refundedPlayers = new Set();
   const allRefunds = [
     ...explicitRefunds,
     ...(refundEvents || []).map((rf, i) => ({
       refundId: String(rf?.refundId || rf?.refundRef || rf?.id || `re_${i}`),
+      playerId: String(rf?.playerId || "").trim(),
       amount: Math.max(0, Number(rf?.amount || 0) || 0),
       reversed: Boolean(rf?.reversed),
     })),
@@ -156,19 +218,20 @@ export function calculateTournamentSettlement({
     if (!rf.amount || rf.reversed || seenRefundIds.has(rf.refundId)) continue;
     seenRefundIds.add(rf.refundId);
     refundsTotal += rf.amount;
+    if (rf.playerId) refundedPlayers.add(rf.playerId);
   }
   for (const r of regMap.values()) {
     if (r.refundAmount > 0) {
       refundsTotal += r.refundAmount;
+      refundedPlayers.add(r.playerId);
     }
   }
 
   const grossCollection = cashCollected + upiCollected + cashfreeCollected;
-  // Do NOT silently clamp negative net collection to zero; surface anomaly explicitly!
   const confirmedNetCollection = grossCollection - refundsTotal;
   const negativeCollectionAnomaly = confirmedNetCollection < 0;
 
-  // 4. Chargeable frames / matches (excludes byes and walkovers)
+  // 5. Chargeable frames / matches (excludes byes and walkovers)
   let chargeableMatches = 0;
   let chargeableFrames = 0;
   const seenFixtureIds = new Set();
@@ -218,8 +281,15 @@ export function calculateTournamentSettlement({
     tournamentName: tournament?.name || "",
     entryFee,
     registeredParticipants: activeRegistrationsCount,
-    paidParticipants,
+    fullyPaidParticipants,
+    partiallyPaidParticipants,
+    paidParticipants: fullyPaidParticipants, // backwards-compatible alias: strictly fully paid
     unpaidParticipants,
+    withdrawnParticipants,
+    refundedParticipants: refundedPlayers.size,
+    waivedParticipants,
+    outstandingAmount,
+    reconciliationWarning,
     cashCollected,
     upiCollected,
     cashfreeCollected,
