@@ -267,6 +267,14 @@ export function SnookerMatchScorerPage({ tableKey = "t1", data, admin = false, s
           highestBreak2: Number(targetMatch.player2?.highestBreak || 0),
           winnerId,
           completedBreaks: targetMatch.completedBreaks || [],
+          completionType: targetMatch.completionType || "normal",
+          actualFramesPlayed:
+            targetMatch.completionType === "walkover"
+              ? 0
+              : Array.isArray(targetMatch.frameHistory)
+                ? targetMatch.frameHistory.length
+                : 0,
+          frameHistory: targetMatch.frameHistory || [],
         }),
       });
       const payload = await res.json();

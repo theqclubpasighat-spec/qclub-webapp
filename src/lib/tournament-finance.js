@@ -2,14 +2,16 @@
  * Q Club Tournament Financial & Settlement Engine
  *
  * Strictly isolated from QClubLedger commercial hourly billing.
- * - P0-13: Canonical transaction source (`paymentEvents` supersedes `reg.amountPaid`
- *   for any player with explicit payment events; `reg.amountPaid` is fallback only
- *   for historical registration-only records).
- * - P0-14: Only verified successful payments contribute to `grossCollection`;
- *   failed, pending, cancelled, reversed, and void events are excluded.
- * - P1-15: Separate counts for `fullyPaidParticipants`, `partiallyPaidParticipants`,
- *   `unpaidParticipants`, `withdrawnParticipants`, `refundedParticipants`,
- *   `waivedParticipants`, and exact `outstandingAmount`.
+ * - P0-13 & P0-17: Canonical `paymentEvents` & `refundEvents` per player supersede
+ *   registration-level summary fields; registration-only fallback applies only when
+ *   no transaction events exist for that player.
+ * - P0-16: Walkovers (`completionType === "walkover"`), byes, and unplayed awarded
+ *   frames NEVER generate table charges.
+ * - P0-18: `validateSettlementEligibility` blocks settlement locking whenever any
+ *   reconciliation discrepancy, unresolved transaction, negative balance, or invalid
+ *   prize split exists.
+ * - P0-19: Missing, null, empty, or unknown payment/refund statuses are treated as
+ *   unresolved (NEVER silently confirmed).
  */
 
 const REG_STATUS_RANK = {
@@ -20,8 +22,54 @@ const REG_STATUS_RANK = {
   paid: 4,
 };
 
-const CONFIRMED_TX_STATUSES = new Set(["paid", "succeeded", "success", "confirmed", "completed"]);
-const IGNORED_TX_STATUSES = new Set(["failed", "pending", "cancelled", "canceled", "reversed", "void"]);
+const CONFIRMED_PAYMENT_STATUSES = new Set([
+  "paid",
+  "succeeded",
+  "success",
+  "confirmed",
+  "completed",
+  "confirmed_cash",
+  "confirmed_shop_upi",
+  "cashfree_paid",
+]);
+const FAILED_OR_CANCELLED_STATUSES = new Set([
+  "failed",
+  "cancelled",
+  "canceled",
+  "reversed",
+  "void",
+]);
+
+const CONFIRMED_REFUND_STATUSES = new Set(["confirmed", "succeeded", "success", "completed", "refunded"]);
+const PENDING_REFUND_STATUSES = new Set(["pending", "processing"]);
+
+export function validateSettlementEligibility(summary = {}) {
+  const blockingReasons = [];
+  if (summary.reconciliationWarning || (summary.discrepancies || []).length > 0) {
+    blockingReasons.push("RECONCILIATION_DISCREPANCY");
+  }
+  if ((summary.unresolvedPayments || []).length > 0) {
+    blockingReasons.push("UNRESOLVED_PAYMENT_TRANSACTIONS");
+  }
+  if ((summary.unresolvedRefunds || []).length > 0) {
+    blockingReasons.push("UNRESOLVED_REFUND_TRANSACTIONS");
+  }
+  if (summary.negativeCollectionAnomaly) {
+    blockingReasons.push("NEGATIVE_NET_COLLECTION");
+  }
+  if (summary.negativePrizeBlocked) {
+    blockingReasons.push("NEGATIVE_PRIZE_POOL");
+  }
+  const wPct = Number(summary.winnerPct ?? 0);
+  const rPct = Number(summary.runnerUpPct ?? 0);
+  if (wPct < 0 || rPct < 0 || wPct + rPct > 100) {
+    blockingReasons.push("INVALID_PRIZE_SPLIT");
+  }
+  return {
+    eligible: blockingReasons.length === 0,
+    blockingReasons,
+  };
+}
 
 export function calculateTournamentSettlement({
   tournament = {},
@@ -37,8 +85,13 @@ export function calculateTournamentSettlement({
     String(tournament?.tableChargeUnit || "per_frame").toLowerCase() === "per_match"
       ? "per_match"
       : "per_frame";
-  const winnerPct = Math.max(0, Math.min(100, Number(tournament?.winnerPct ?? 70)));
-  const runnerUpPct = Math.max(0, Math.min(100 - winnerPct, Number(tournament?.runnerUpPct ?? 30)));
+  const chargeConcededFrames = String(tournament?.chargeConcededFrames || "actual_played").toLowerCase();
+  const winnerPct = Number(tournament?.winnerPct ?? 70);
+  const runnerUpPct = Number(tournament?.runnerUpPct ?? 30);
+
+  const discrepancies = [];
+  const unresolvedPayments = [];
+  const unresolvedRefunds = [];
 
   // 1. Order-independent registration state reconciliation
   const regMap = new Map();
@@ -51,6 +104,7 @@ export function calculateTournamentSettlement({
     const prev = regMap.get(key) || {
       key,
       playerId: String(reg.playerId || reg.id || key).trim(),
+      playerName: reg.playerName || reg.name || String(reg.playerId || key),
       paymentStatus: "unpaid",
       paymentMethod: "cash",
       amountPaid: 0,
@@ -97,12 +151,13 @@ export function calculateTournamentSettlement({
         refundId: refId,
         playerId: String(reg.playerId || key).trim(),
         amount: refAmt,
-        reversed: Boolean(reg.refundReversed),
+        status: reg.refundReversed ? "reversed" : "confirmed",
       });
     }
 
     regMap.set(key, {
       ...prev,
+      playerName: reg.playerName || reg.name || prev.playerName,
       paymentStatus: nextRank >= prevRank ? derivedStatus : prev.paymentStatus,
       paymentMethod: nextRank >= prevRank && reg.paymentMethod ? reg.paymentMethod : prev.paymentMethod,
       amountPaid: payRef ? prev.amountPaid : Math.max(prev.amountPaid, paidAmt),
@@ -112,35 +167,49 @@ export function calculateTournamentSettlement({
     });
   });
 
-  // 2. Canonical payment event processing (P0-13 + P0-14)
+  // 2. Canonical payment event processing (P0-13 + P0-19: NO silent "confirmed" fallback!)
   let cashCollected = 0;
   let upiCollected = 0;
   let cashfreeCollected = 0;
   const seenPaymentIds = new Set();
-  const confirmedByPlayer = new Map(); // playerId -> total confirmed via paymentEvents
+  const confirmedByPlayer = new Map();
   const playersWithPaymentEvents = new Set();
+  const confirmedPaymentRefs = [];
 
-  const normalizedEvents = [
+  const normalizedPayments = [
     ...explicitPayments,
     ...(paymentEvents || []).map((p, i) => ({
       paymentId: String(p?.paymentId || p?.paymentRef || p?.transactionId || p?.id || `pe_${i}`),
       playerId: String(p?.playerId || "").trim(),
       method: p?.method || p?.paymentMethod || "cash",
       amount: Math.max(0, Number(p?.amount || 0) || 0),
-      status: String(p?.status || "confirmed").toLowerCase(),
+      status: p?.status !== undefined && p?.status !== null ? String(p.status).trim().toLowerCase() : "",
     })),
   ];
 
-  for (const tx of normalizedEvents) {
+  for (const tx of normalizedPayments) {
     if (tx.playerId) playersWithPaymentEvents.add(tx.playerId);
-    if (IGNORED_TX_STATUSES.has(tx.status) || !CONFIRMED_TX_STATUSES.has(tx.status)) {
+    if (FAILED_OR_CANCELLED_STATUSES.has(tx.status)) {
+      continue;
+    }
+    if (!CONFIRMED_PAYMENT_STATUSES.has(tx.status)) {
+      unresolvedPayments.push(tx);
+      discrepancies.push({
+        type: "UNRESOLVED_PAYMENT_STATUS",
+        playerId: tx.playerId || null,
+        paymentId: tx.paymentId,
+        amount: tx.amount,
+        status: tx.status || "(missing)",
+        message: `Payment ${tx.paymentId} for ${tx.playerId || "unknown"} has unverified status "${tx.status || "missing"}".`,
+      });
       continue;
     }
     if (!tx.amount || seenPaymentIds.has(tx.paymentId)) continue;
     seenPaymentIds.add(tx.paymentId);
+    confirmedPaymentRefs.push(tx.paymentId);
 
     const m = String(tx.method || "cash").toLowerCase();
-    if (m === "upi") upiCollected += tx.amount;
+    if (m === "upi" || m === "shop_upi") upiCollected += tx.amount;
     else if (m === "cashfree") cashfreeCollected += tx.amount;
     else cashCollected += tx.amount;
 
@@ -149,17 +218,26 @@ export function calculateTournamentSettlement({
     }
   }
 
-  // Fallback ONLY for historical registration-only records that have zero paymentEvents
-  let reconciliationWarning = false;
+  // Historical registration-only fallback (only when ZERO paymentEvents exist for that player)
+  let reconciliationWarning = discrepancies.length > 0;
   for (const r of regMap.values()) {
     if (r.amountPaid > 0) {
       if (playersWithPaymentEvents.has(r.playerId)) {
-        // Canonical paymentEvents already exist for this player — do NOT double count!
         const evSum = confirmedByPlayer.get(r.playerId) || 0;
-        if (evSum !== r.amountPaid) reconciliationWarning = true;
+        if (evSum !== r.amountPaid) {
+          reconciliationWarning = true;
+          discrepancies.push({
+            type: "PAYMENT_AMOUNT_MISMATCH",
+            playerId: r.playerId,
+            registrationAmount: r.amountPaid,
+            confirmedEventsAmount: evSum,
+            difference: r.amountPaid - evSum,
+            message: `Player ${r.playerId}: registration shows ₹${r.amountPaid} but confirmed payment events total ₹${evSum}.`,
+          });
+        }
       } else {
         const m = String(r.paymentMethod || "cash").toLowerCase();
-        if (m === "upi") upiCollected += r.amountPaid;
+        if (m === "upi" || m === "shop_upi") upiCollected += r.amountPaid;
         else if (m === "cashfree") cashfreeCollected += r.amountPaid;
         else cashCollected += r.amountPaid;
         confirmedByPlayer.set(r.playerId, (confirmedByPlayer.get(r.playerId) || 0) + r.amountPaid);
@@ -167,7 +245,7 @@ export function calculateTournamentSettlement({
     }
   }
 
-  // 3. Separate participant classification counts (P1-15)
+  // 3. Separate participant counts (P1-15)
   let fullyPaidParticipants = 0;
   let partiallyPaidParticipants = 0;
   let unpaidParticipants = 0;
@@ -200,59 +278,171 @@ export function calculateTournamentSettlement({
     }
   }
 
-  // 4. Refunds (deduped by refundId, supports reversed refunds)
+  // 4. Canonical refund event processing (P0-17: never double-count registration summary + refundEvents)
   let refundsTotal = 0;
+  let pendingRefundsTotal = 0;
   const seenRefundIds = new Set();
   const refundedPlayers = new Set();
-  const allRefunds = [
+  const confirmedRefundByPlayer = new Map();
+  const playersWithRefundEvents = new Set();
+
+  const normalizedRefunds = [
     ...explicitRefunds,
     ...(refundEvents || []).map((rf, i) => ({
       refundId: String(rf?.refundId || rf?.refundRef || rf?.id || `re_${i}`),
       playerId: String(rf?.playerId || "").trim(),
       amount: Math.max(0, Number(rf?.amount || 0) || 0),
-      reversed: Boolean(rf?.reversed),
+      status: rf?.reversed
+        ? "reversed"
+        : rf?.status !== undefined && rf?.status !== null
+          ? String(rf.status).trim().toLowerCase()
+          : "confirmed",
     })),
   ];
 
-  for (const rf of allRefunds) {
-    if (!rf.amount || rf.reversed || seenRefundIds.has(rf.refundId)) continue;
+  for (const rf of normalizedRefunds) {
+    if (rf.playerId) playersWithRefundEvents.add(rf.playerId);
+    if (FAILED_OR_CANCELLED_STATUSES.has(rf.status)) {
+      continue;
+    }
+    if (PENDING_REFUND_STATUSES.has(rf.status)) {
+      if (rf.amount > 0 && !seenRefundIds.has(rf.refundId)) {
+        seenRefundIds.add(rf.refundId);
+        pendingRefundsTotal += rf.amount;
+        unresolvedRefunds.push(rf);
+        discrepancies.push({
+          type: "PENDING_REFUND",
+          playerId: rf.playerId || null,
+          refundId: rf.refundId,
+          amount: rf.amount,
+          message: `Pending refund ${rf.refundId} (₹${rf.amount}) for ${rf.playerId || "unknown"}.`,
+        });
+      }
+      continue;
+    }
+    if (!CONFIRMED_REFUND_STATUSES.has(rf.status)) {
+      unresolvedRefunds.push(rf);
+      discrepancies.push({
+        type: "UNRESOLVED_REFUND_STATUS",
+        playerId: rf.playerId || null,
+        refundId: rf.refundId,
+        amount: rf.amount,
+        status: rf.status || "(missing)",
+        message: `Refund ${rf.refundId} has unknown status "${rf.status || "missing"}".`,
+      });
+      continue;
+    }
+    if (!rf.amount || seenRefundIds.has(rf.refundId)) continue;
     seenRefundIds.add(rf.refundId);
     refundsTotal += rf.amount;
-    if (rf.playerId) refundedPlayers.add(rf.playerId);
+    if (rf.playerId) {
+      refundedPlayers.add(rf.playerId);
+      confirmedRefundByPlayer.set(rf.playerId, (confirmedRefundByPlayer.get(rf.playerId) || 0) + rf.amount);
+    }
   }
+
   for (const r of regMap.values()) {
     if (r.refundAmount > 0) {
-      refundsTotal += r.refundAmount;
-      refundedPlayers.add(r.playerId);
+      if (playersWithRefundEvents.has(r.playerId)) {
+        const evRefundSum = confirmedRefundByPlayer.get(r.playerId) || 0;
+        if (evRefundSum !== r.refundAmount) {
+          reconciliationWarning = true;
+          discrepancies.push({
+            type: "REFUND_AMOUNT_MISMATCH",
+            playerId: r.playerId,
+            registrationRefund: r.refundAmount,
+            confirmedRefundsAmount: evRefundSum,
+            difference: r.refundAmount - evRefundSum,
+            message: `Player ${r.playerId}: registration refund shows ₹${r.refundAmount} but confirmed refund events total ₹${evRefundSum}.`,
+          });
+        }
+      } else {
+        refundsTotal += r.refundAmount;
+        refundedPlayers.add(r.playerId);
+      }
     }
   }
 
   const grossCollection = cashCollected + upiCollected + cashfreeCollected;
   const confirmedNetCollection = grossCollection - refundsTotal;
   const negativeCollectionAnomaly = confirmedNetCollection < 0;
+  const expectedCollections = Math.max(0, activeRegistrationsCount - waivedParticipants) * entryFee;
 
-  // 5. Chargeable frames / matches (excludes byes and walkovers)
+  // 5. Chargeable frames / matches (P0-16: walkovers, byes, unplayed awarded frames NEVER charged)
   let chargeableMatches = 0;
   let chargeableFrames = 0;
+  let actualFramesPlayed = 0;
+  let walkoverCount = 0;
+  let byeCount = 0;
+  let concededMatchCount = 0;
+  let abandonedMatchCount = 0;
   const seenFixtureIds = new Set();
+  const fixtureRefs = [];
 
   for (const f of fixtures || []) {
-    if (!f || f.isBye) continue;
+    if (!f) continue;
     if (f.id) {
       if (seenFixtureIds.has(f.id)) continue;
       seenFixtureIds.add(f.id);
     }
+    if (f.isBye) {
+      byeCount += 1;
+      continue;
+    }
+
     const status = String(f.status || "").toLowerCase();
-    const isWalkover = Boolean(f.isWalkover || f.completionType === "walkover");
-    if (status !== "completed" || isWalkover) continue;
+    const cType = String(
+      f.completionType || f.completion_type || (f.isWalkover ? "walkover" : "normal")
+    ).toLowerCase();
+
+    if (status === "abandoned" || cType === "abandoned") {
+      abandonedMatchCount += 1;
+      const played = Math.max(
+        0,
+        Number(f.actualFramesPlayed ?? f.actual_frames_played ?? f.playedFrameHistory?.length ?? f.frameHistory?.length ?? 0) || 0
+      );
+      actualFramesPlayed += played;
+      continue;
+    }
+
+    if (status !== "completed") continue;
+
+    if (cType === "walkover") {
+      walkoverCount += 1;
+      continue;
+    }
 
     const s1 = Math.max(0, Number(f.score1 || 0));
     const s2 = Math.max(0, Number(f.score2 || 0));
-    const playedFrames = s1 + s2;
-    if (playedFrames <= 0) continue;
+    const hasExplicitPlayed =
+      f.actualFramesPlayed !== undefined && f.actualFramesPlayed !== null
+        ? true
+        : f.actual_frames_played !== undefined && f.actual_frames_played !== null;
+    const explicitPlayed = hasExplicitPlayed
+      ? Math.max(0, Number(f.actualFramesPlayed ?? f.actual_frames_played) || 0)
+      : Array.isArray(f.playedFrameHistory) && f.playedFrameHistory.length > 0
+        ? f.playedFrameHistory.length
+        : Array.isArray(f.frameHistory) && f.frameHistory.length > 0
+          ? f.frameHistory.length
+          : s1 + s2;
 
+    if (cType === "concession") {
+      concededMatchCount += 1;
+      actualFramesPlayed += explicitPlayed;
+      if (chargeConcededFrames === "none" || explicitPlayed <= 0) {
+        continue;
+      }
+      chargeableMatches += 1;
+      chargeableFrames += explicitPlayed;
+      if (f.id) fixtureRefs.push(f.id);
+      continue;
+    }
+
+    if (explicitPlayed <= 0) continue;
+    actualFramesPlayed += explicitPlayed;
     chargeableMatches += 1;
-    chargeableFrames += playedFrames;
+    chargeableFrames += explicitPlayed;
+    if (f.id) fixtureRefs.push(f.id);
   }
 
   const chargeableUnits = tableChargeUnit === "per_match" ? chargeableMatches : chargeableFrames;
@@ -266,42 +456,55 @@ export function calculateTournamentSettlement({
   const negativePrizeBlocked = rawPrizePool < 0;
   const distributablePrizePool = Math.max(0, rawPrizePool);
 
+  const safeWinnerPct = Math.max(0, Math.min(100, winnerPct));
+  const safeRunnerUpPct = Math.max(0, Math.min(100 - safeWinnerPct, runnerUpPct));
   const winnerPrize = negativePrizeBlocked
     ? 0
-    : Math.floor((distributablePrizePool * winnerPct) / 100);
+    : Math.floor((distributablePrizePool * safeWinnerPct) / 100);
   const runnerUpPrize = negativePrizeBlocked
     ? 0
-    : Math.floor((distributablePrizePool * runnerUpPct) / 100);
+    : Math.floor((distributablePrizePool * safeRunnerUpPct) / 100);
   const roundingRemainder = negativePrizeBlocked
     ? 0
     : Math.max(0, distributablePrizePool - winnerPrize - runnerUpPrize);
 
-  return {
+  const summary = {
     tournamentId: tournament?.id || "",
     tournamentName: tournament?.name || "",
     entryFee,
+    totalRegistrations: regMap.size,
     registeredParticipants: activeRegistrationsCount,
     fullyPaidParticipants,
     partiallyPaidParticipants,
-    paidParticipants: fullyPaidParticipants, // backwards-compatible alias: strictly fully paid
+    paidParticipants: fullyPaidParticipants,
     unpaidParticipants,
     withdrawnParticipants,
     refundedParticipants: refundedPlayers.size,
     waivedParticipants,
+    expectedCollections,
     outstandingAmount,
-    reconciliationWarning,
+    reconciliationWarning: reconciliationWarning || discrepancies.length > 0,
+    discrepancies,
+    unresolvedPayments,
+    unresolvedRefunds,
     cashCollected,
     upiCollected,
     cashfreeCollected,
     grossCollection,
     refundsTotal,
+    pendingRefundsTotal,
     confirmedNetCollection,
     negativeCollectionAnomaly,
     tableChargeUnit,
     tableChargeRate,
+    actualFramesPlayed,
     chargeableMatches,
     chargeableFrames,
     chargeableUnits,
+    walkoverCount,
+    byeCount,
+    concededMatchCount,
+    abandonedMatchCount,
     tableRevenue,
     extraDeductions,
     rawPrizePool,
@@ -312,6 +515,15 @@ export function calculateTournamentSettlement({
     winnerPrize,
     runnerUpPrize,
     roundingRemainder,
+    confirmedPaymentRefs,
+    fixtureRefs,
+  };
+
+  const eligibility = validateSettlementEligibility(summary);
+  return {
+    ...summary,
+    lockEligible: eligibility.eligible,
+    lockBlockingReasons: eligibility.blockingReasons,
   };
 }
 
@@ -323,6 +535,7 @@ export function createLockedSettlementSnapshot({
   fixtures = [],
   adjustments = [],
   actor = "admin",
+  operationId = "",
 } = {}) {
   const summary = calculateTournamentSettlement({
     tournament,
@@ -332,11 +545,13 @@ export function createLockedSettlementSnapshot({
     fixtures,
     adjustments,
   });
-  if (summary.negativeCollectionAnomaly || summary.negativePrizeBlocked) {
-    throw new Error("CANNOT_LOCK_NEGATIVE_SETTLEMENT");
+  const eligibility = validateSettlementEligibility(summary);
+  if (!eligibility.eligible) {
+    throw new Error(`SETTLEMENT_INELIGIBLE:${eligibility.blockingReasons.join(",")}`);
   }
   return {
     settlementId: `stl_${Date.now()}`,
+    operationId: operationId || `op_stl_${Date.now()}`,
     tournamentId: summary.tournamentId,
     lockedAt: new Date().toISOString(),
     lockedBy: String(actor || "admin"),

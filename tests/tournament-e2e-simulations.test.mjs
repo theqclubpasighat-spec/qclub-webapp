@@ -354,9 +354,9 @@ test("P0-05: Payment reconciliation is order-independent and supports multiple l
   const multiPay = calculateTournamentSettlement({
     tournament: { entryFee: 3000 },
     paymentEvents: [
-      { paymentId: "tx_1", playerId: "a", method: "cash", amount: 1500 },
-      { paymentId: "tx_2", playerId: "a", method: "upi", amount: 1500 },
-      { paymentId: "tx_2", playerId: "a", method: "upi", amount: 1500 }, // duplicate webhook
+      { paymentId: "tx_1", playerId: "a", method: "cash", amount: 1500, status: "confirmed_cash" },
+      { paymentId: "tx_2", playerId: "a", method: "upi", amount: 1500, status: "confirmed_shop_upi" },
+      { paymentId: "tx_2", playerId: "a", method: "upi", amount: 1500, status: "confirmed_shop_upi" }, // duplicate webhook
     ],
   });
   assert.equal(multiPay.cashCollected, 1500);
@@ -415,7 +415,7 @@ test("P0-13, P0-14, P1-15: Canonical paymentEvents dedupe, failed payment exclus
   const p013 = calculateTournamentSettlement({
     tournament: { entryFee: 3000 },
     registrations: [{ playerId: "p", amountPaid: 3000, paymentStatus: "paid" }],
-    paymentEvents: [{ playerId: "p", paymentId: "cash1", amount: 3000 }],
+    paymentEvents: [{ playerId: "p", paymentId: "cash1", amount: 3000, status: "confirmed_cash" }],
   });
   assert.equal(p013.confirmedNetCollection, 3000);
 
@@ -441,4 +441,38 @@ test("P0-13, P0-14, P1-15: Canonical paymentEvents dedupe, failed payment exclus
   assert.equal(p115.paidParticipants, 0);
   assert.equal(p115.unpaidParticipants, 0);
   assert.equal(p115.outstandingAmount, 2500);
+});
+
+test("P0-16, P0-17, P0-18, P0-19: Walkover ₹0, canonical refunds, blocking discrepancies, and missing payment status", () => {
+  // P0-17: registration refundAmount + refundEvents for same player must NOT double count
+  const p017 = calculateTournamentSettlement({
+    tournament: { entryFee: 3000 },
+    registrations: [{ playerId: "p", amountPaid: 3000, paymentStatus: "paid", refundAmount: 500 }],
+    refundEvents: [{ playerId: "p", amount: 500, refundId: "r" }],
+  });
+  assert.equal(p017.grossCollection, 3000);
+  assert.equal(p017.refundsTotal, 500);
+  assert.equal(p017.confirmedNetCollection, 2500);
+
+  // P0-18: reconciliation discrepancy blocks createLockedSettlementSnapshot
+  const p018Input = {
+    tournament: { entryFee: 3000 },
+    registrations: [{ playerId: "p", amountPaid: 3000, paymentStatus: "paid" }],
+    paymentEvents: [{ playerId: "p", paymentId: "a", status: "confirmed", amount: 500 }],
+  };
+  const p018Summary = calculateTournamentSettlement(p018Input);
+  assert.equal(p018Summary.reconciliationWarning, true);
+  assert.equal(p018Summary.lockEligible, false);
+  assert.throws(() => createLockedSettlementSnapshot(p018Input), /SETTLEMENT_INELIGIBLE/);
+
+  // P0-19: missing / null / empty / unknown payment status must NOT be treated as confirmed
+  for (const badStatus of [undefined, null, "", "unknown_status"]) {
+    const p019 = calculateTournamentSettlement({
+      tournament: { entryFee: 3000 },
+      paymentEvents: [{ playerId: "p", paymentId: "a", amount: 3000, status: badStatus }],
+    });
+    assert.equal(p019.grossCollection, 0);
+    assert.equal(p019.unresolvedPayments.length, 1);
+    assert.equal(p019.lockEligible, false);
+  }
 });

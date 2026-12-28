@@ -801,6 +801,7 @@ export function TournamentDrawCeremony({
             separateClubRegion,
             allowUnequal,
             groups: manualGroups,
+            roundBestOf: tournament?.roundBestOf || undefined,
           },
         }),
       });
@@ -861,7 +862,13 @@ export function TournamentDrawCeremony({
           confirm: true,
           reason: redrawReason.trim(),
           participants: registeredPlayers,
-          config: { drawMode, separateClubRegion, allowUnequal, groups: manualGroups },
+          config: {
+            drawMode,
+            separateClubRegion,
+            allowUnequal,
+            groups: manualGroups,
+            roundBestOf: tournament?.roundBestOf || undefined,
+          },
         }),
       });
       const payload = await res.json();

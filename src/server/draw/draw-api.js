@@ -6,7 +6,10 @@ import {
   computeAutomaticPlayerStats,
   advanceWinnerInFixtures,
 } from "../../lib/tournament-draw-helpers.js";
-import { calculateTournamentSettlement } from "../../lib/tournament-finance.js";
+import {
+  calculateTournamentSettlement,
+  validateSettlementEligibility,
+} from "../../lib/tournament-finance.js";
 
 /**
  * Strips private player fields (phone, email, notes) before returning
@@ -129,6 +132,22 @@ export function validateFixtureCompletionInput(body = {}, actor = {}) {
     return { ok: false, statusCode: 400, error: "INVALID_TABLE_KEY" };
   }
 
+  const rawCompletionType = String(body?.completionType || "normal").trim().toLowerCase();
+  const allowedCompletionTypes = new Set(["normal", "walkover", "concession", "abandoned"]);
+  if (!allowedCompletionTypes.has(rawCompletionType)) {
+    return { ok: false, statusCode: 400, error: "INVALID_COMPLETION_TYPE" };
+  }
+
+  const frameHistory = Array.isArray(body?.frameHistory) ? body.frameHistory : [];
+  const actualFramesPlayed =
+    rawCompletionType === "walkover"
+      ? 0
+      : body?.actualFramesPlayed !== undefined && body?.actualFramesPlayed !== null
+        ? Math.max(0, Math.floor(Number(body.actualFramesPlayed) || 0))
+        : frameHistory.length > 0
+          ? frameHistory.length
+          : rawScore1 + rawScore2;
+
   return {
     ok: true,
     value: {
@@ -148,6 +167,9 @@ export function validateFixtureCompletionInput(body = {}, actor = {}) {
       completedBreaks,
       allowCorrection,
       correctionReason: allowCorrection ? correctionReason : null,
+      completionType: rawCompletionType,
+      actualFramesPlayed,
+      frameHistory,
     },
   };
 }
@@ -229,6 +251,11 @@ function createRelationalDrawStore(supabase) {
       feedsIntoMatch: f.feeds_into_match ?? null,
       feedsIntoSlot: f.feeds_into_slot ?? null,
       completionType: f.completion_type || "normal",
+      actualFramesPlayed:
+        f.actual_frames_played !== undefined && f.actual_frames_played !== null
+          ? Number(f.actual_frames_played)
+          : null,
+      playedFrameHistory: Array.isArray(f.played_frame_history) ? f.played_frame_history : [],
     }));
 
     return { groups, fixtures };
@@ -488,6 +515,29 @@ export async function handleTournamentDrawAndDisplayRoutes({
     generateSecret: () => randomBytes(32).toString("hex"),
   });
 
+  async function mergeAuthoritativeTournamentConfig(rawConfig = {}) {
+    if (typeof supabase.from !== "function") return rawConfig || {};
+    try {
+      const { data: stateRow } = await supabase
+        .from("qclub_state")
+        .select("state")
+        .eq("key", "main")
+        .maybeSingle();
+      const savedTourney = (stateRow?.state?.tournaments || []).find((t) => t?.id === tournamentId);
+      if (!savedTourney) return rawConfig || {};
+      return {
+        ...(rawConfig || {}),
+        drawMode: savedTourney.format === "knockout" ? "knockout" : rawConfig?.drawMode || savedTourney.format || "random",
+        roundBestOf: {
+          ...(rawConfig?.roundBestOf || {}),
+          ...(savedTourney.roundBestOf || {}),
+        },
+      };
+    } catch {
+      return rawConfig || {};
+    }
+  }
+
   if (sub === "draw") {
     if (method === "GET" && !action) {
       const active = await store.getActiveSession(tournamentId);
@@ -531,11 +581,12 @@ export async function handleTournamentDrawAndDisplayRoutes({
       const auth = await requireAuth(req, res, ["ADMIN"]);
       if (!auth) return;
       try {
+        const mergedConfig = await mergeAuthoritativeTournamentConfig(req.body?.config || {});
         const session = await drawService.commitAndExecuteDraw({
           tournamentId,
           actor: { role: auth.role, staffId: auth.staff_id },
           participants: req.body?.participants || [],
-          config: req.body?.config || {},
+          config: mergedConfig,
         });
         return json(res, 200, { ok: true, session });
       } catch (err) {
@@ -561,13 +612,14 @@ export async function handleTournamentDrawAndDisplayRoutes({
       const auth = await requireAuth(req, res, ["ADMIN"]);
       if (!auth) return;
       try {
+        const mergedConfig = await mergeAuthoritativeTournamentConfig(req.body?.config || {});
         const session = await drawService.cancelAndRedraw({
           tournamentId,
           actor: { role: auth.role, staffId: auth.staff_id },
           reason: req.body?.reason || "",
           confirm: Boolean(req.body?.confirm),
           participants: req.body?.participants || [],
-          config: req.body?.config || {},
+          config: mergedConfig,
         });
         return json(res, 200, { ok: true, session });
       } catch (err) {
@@ -665,6 +717,9 @@ export async function handleTournamentDrawAndDisplayRoutes({
         p_actor_role: safeText(auth.role || "STAFF", 40),
         p_allow_correction: v.allowCorrection,
         p_correction_reason: v.correctionReason,
+        p_completion_type: v.completionType,
+        p_actual_frames_played: v.actualFramesPlayed,
+        p_frame_history: v.frameHistory,
       });
 
       if (rpcErr) {
@@ -698,6 +753,44 @@ export async function handleTournamentDrawAndDisplayRoutes({
     if (method === "GET" && action === "finance") {
       const auth = await requireAuth(req, res, ["ADMIN", "STAFF"]);
       if (!auth) return;
+      const [{ data: stateRow }, activeDraw, { data: settlementRows }] = await Promise.all([
+        supabase.from("qclub_state").select("state").eq("key", "main").single(),
+        store.getActiveSession(tournamentId),
+        supabase
+          .from("tournament_settlements")
+          .select("*")
+          .eq("tournament_id", tournamentId)
+          .order("revision", { ascending: false }),
+      ]);
+      const appState = stateRow?.state || {};
+      const tournament = (appState.tournaments || []).find((t) => t.id === tournamentId) || { id: tournamentId };
+      const settlement = calculateTournamentSettlement({
+        tournament,
+        registrations: tournament.registrations || [],
+        paymentEvents: tournament.paymentEvents || [],
+        refundEvents: tournament.refundEvents || [],
+        fixtures: activeDraw?.fixtures || [],
+        adjustments: tournament.financialAdjustments || [],
+      });
+      return json(res, 200, {
+        ok: true,
+        tournamentId,
+        settlement,
+        settlementHistory: settlementRows || [],
+        fixtureCount: (activeDraw?.fixtures || []).length,
+      });
+    }
+
+    if (method === "POST" && action === "lock-settlement") {
+      const auth = await requireAuth(req, res, ["ADMIN"]);
+      if (!auth) return;
+      const operationId = safeText(req.body?.operationId || "", 120);
+      if (!operationId) return json(res, 400, { ok: false, error: "OPERATION_ID_REQUIRED" });
+      const expectedRevision =
+        req.body?.expectedRevision !== undefined && req.body?.expectedRevision !== null
+          ? Number(req.body.expectedRevision)
+          : null;
+
       const [{ data: stateRow }, activeDraw] = await Promise.all([
         supabase.from("qclub_state").select("state").eq("key", "main").single(),
         store.getActiveSession(tournamentId),
@@ -707,10 +800,61 @@ export async function handleTournamentDrawAndDisplayRoutes({
       const settlement = calculateTournamentSettlement({
         tournament,
         registrations: tournament.registrations || [],
+        paymentEvents: tournament.paymentEvents || [],
+        refundEvents: tournament.refundEvents || [],
         fixtures: activeDraw?.fixtures || [],
         adjustments: tournament.financialAdjustments || [],
       });
-      return json(res, 200, { ok: true, tournamentId, settlement });
+      const eligibility = validateSettlementEligibility(settlement);
+      if (!eligibility.eligible) {
+        return json(res, 409, {
+          ok: false,
+          error: `SETTLEMENT_INELIGIBLE:${eligibility.blockingReasons.join(",")}`,
+          blockingReasons: eligibility.blockingReasons,
+          discrepancies: settlement.discrepancies,
+        });
+      }
+
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc("qclub_lock_tournament_settlement", {
+        p_tournament_id: tournamentId,
+        p_operation_id: operationId,
+        p_expected_revision: expectedRevision,
+        p_summary: settlement,
+        p_payment_refs: settlement.confirmedPaymentRefs || [],
+        p_fixture_refs: settlement.fixtureRefs || [],
+        p_actor_id: safeText(auth.staff_id || auth.role || "ADMIN", 120),
+        p_actor_role: safeText(auth.role || "ADMIN", 40),
+        p_supersedes_id: req.body?.supersedesId || null,
+      });
+
+      if (rpcErr) {
+        const msg = String(rpcErr.message || "");
+        const status = msg.includes("ALREADY_LOCKED") || msg.includes("REVISION_CONFLICT") ? 409 : 400;
+        return json(res, status, { ok: false, error: msg || "SETTLEMENT_LOCK_FAILED" });
+      }
+      return json(res, 200, { ok: true, ...rpcRes });
+    }
+
+    if (method === "POST" && action === "reverse-settlement") {
+      const auth = await requireAuth(req, res, ["ADMIN"]);
+      if (!auth) return;
+      const settlementId = safeText(req.body?.settlementId || "", 120);
+      const reason = safeText(req.body?.reason || "", 300);
+      if (!settlementId) return json(res, 400, { ok: false, error: "SETTLEMENT_ID_REQUIRED" });
+      if (!reason) return json(res, 400, { ok: false, error: "REVERSAL_REASON_REQUIRED" });
+
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc("qclub_reverse_tournament_settlement", {
+        p_tournament_id: tournamentId,
+        p_settlement_id: settlementId,
+        p_reason: reason,
+        p_actor_id: safeText(auth.staff_id || auth.role || "ADMIN", 120),
+        p_actor_role: safeText(auth.role || "ADMIN", 40),
+      });
+      if (rpcErr) {
+        const msg = String(rpcErr.message || "");
+        return json(res, msg.includes("NOT_FOUND") ? 404 : 400, { ok: false, error: msg || "REVERSAL_FAILED" });
+      }
+      return json(res, 200, { ok: true, ...rpcRes });
     }
 
     if (method === "POST" && action === "claim-fixture") {
