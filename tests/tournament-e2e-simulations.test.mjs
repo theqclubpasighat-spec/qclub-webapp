@@ -476,3 +476,86 @@ test("P0-16, P0-17, P0-18, P0-19: Walkover ₹0, canonical refunds, blocking dis
     assert.equal(p019.lockEligible, false);
   }
 });
+
+test("P0-25: Premature settlement eligibility blocked across all incomplete lifecycle stages", () => {
+  const baseRegs = [
+    { playerId: "p1", paymentStatus: "paid", amountPaid: 3000 },
+    { playerId: "p2", paymentStatus: "paid", amountPaid: 3000 },
+  ];
+
+  // Before draw
+  const beforeDraw = calculateTournamentSettlement({
+    tournament: { id: "t25", status: "registration_open", entryFee: 3000 },
+    registrations: baseRegs,
+    fixtures: [],
+  });
+  assert.equal(beforeDraw.isProvisional, true);
+  assert.equal(beforeDraw.lockEligible, false);
+  assert.ok(beforeDraw.lockBlockingReasons.includes("DRAW_NOT_FOUND"));
+
+  // Immediately after draw (0 matches completed)
+  const afterDraw = calculateTournamentSettlement({
+    tournament: { id: "t25", status: "in_progress", entryFee: 3000 },
+    registrations: baseRegs,
+    drawSession: { id: "ds1", drawMode: "knockout" },
+    fixtures: [
+      { id: "sf1", status: "scheduled", feedsIntoMatch: "fin1", roundOrder: 1 },
+      { id: "fin1", status: "scheduled", feedsIntoMatch: null, roundOrder: 2 },
+    ],
+  });
+  assert.equal(afterDraw.lockEligible, false);
+  assert.ok(afterDraw.lockBlockingReasons.includes("TOURNAMENT_NOT_COMPLETED"));
+
+  // Unfinished Final (SF completed, Final still scheduled)
+  const unfinishedFinal = calculateTournamentSettlement({
+    tournament: { id: "t25", status: "in_progress", entryFee: 3000 },
+    registrations: baseRegs,
+    drawSession: { id: "ds1", drawMode: "knockout" },
+    fixtures: [
+      { id: "sf1", status: "completed", winnerId: "p1", player1Id: "p1", player2Id: "p3", score1: 2, score2: 0, feedsIntoMatch: "fin1", roundOrder: 1 },
+      { id: "fin1", status: "scheduled", player1Id: "p1", player2Id: "p2", feedsIntoMatch: null, roundOrder: 2 },
+    ],
+  });
+  assert.equal(unfinishedFinal.lockEligible, false);
+  assert.ok(unfinishedFinal.lockBlockingReasons.includes("TOURNAMENT_NOT_COMPLETED"));
+
+  // Cancelled tournament requires explicit cancelled_refund_only closure mode
+  const cancelledDefault = calculateTournamentSettlement({
+    tournament: { id: "t25", status: "cancelled", entryFee: 3000 },
+    registrations: [{ playerId: "p1", paymentStatus: "paid", amountPaid: 3000, refundAmount: 3000 }],
+  });
+  assert.equal(cancelledDefault.lockEligible, false);
+  assert.ok(cancelledDefault.lockBlockingReasons.includes("CANCELLED_TOURNAMENT_REQUIRES_REFUND_CLOSURE"));
+
+  const cancelledRefundOnly = calculateTournamentSettlement({
+    tournament: { id: "t25", status: "cancelled", entryFee: 3000 },
+    registrations: [{ playerId: "p1", paymentStatus: "paid", amountPaid: 3000, refundAmount: 3000 }],
+    settlementMode: "cancelled_refund_only",
+  });
+  assert.equal(cancelledRefundOnly.lockEligible, true);
+
+  // Valid completed knockout tournament
+  const validDone = calculateTournamentSettlement({
+    tournament: { id: "t25", status: "completed", entryFee: 3000 },
+    registrations: baseRegs,
+    drawSession: { id: "ds1", drawMode: "knockout" },
+    fixtures: [
+      {
+        id: "fin1",
+        status: "completed",
+        winnerId: "p1",
+        player1Id: "p1",
+        player2Id: "p2",
+        score1: 3,
+        score2: 1,
+        actualFramesPlayed: 4,
+        feedsIntoMatch: null,
+        roundOrder: 2,
+      },
+    ],
+  });
+  assert.equal(validDone.tournamentCompleted, true);
+  assert.equal(validDone.championId, "p1");
+  assert.equal(validDone.runnerUpId, "p2");
+  assert.equal(validDone.lockEligible, true);
+});

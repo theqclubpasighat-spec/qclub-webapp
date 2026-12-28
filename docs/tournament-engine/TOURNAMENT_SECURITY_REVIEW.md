@@ -11,3 +11,12 @@
   - `qclub_complete_tournament_fixture` & `qclub_claim_tournament_fixture` use `FOR UPDATE` row locks + idempotent checks.
   - `applySnookerScoringAction` rejects scoring mutations after `status === "completed"` unless an authorized correction workflow is used.
 - **No Exposed Credentials:** Service-role keys remain strictly server-side (`process.env`).
+
+
+---
+
+## Addendum — 28 December 2026 (P0-25 through P1-30)
+
+- **Nonexistent Resource Hardening (`P0-26`):** `GET /finance`, `POST /lock-settlement`, and `POST /reverse-settlement` validate tournament existence against `qclub_state` and fail closed (`404 TOURNAMENT_NOT_FOUND` / `500 STATE_READ_FAILED`).
+- **PostgreSQL Advisory Lock & State Guards (`P0-25`, `P0-27`):** `qclub_complete_and_advance_fixture` and `qclub_lock_tournament_settlement` acquire `pg_advisory_xact_lock(hashtext('settlement:' || p_tournament_id))`, preventing race conditions between final fixture completion/mutation and settlement locking.
+- **Client Offline Guard (`P0-28`):** Removed client-side `createLockedSettlementSnapshot` fallback so unverified local states cannot be presented as locked settlements.

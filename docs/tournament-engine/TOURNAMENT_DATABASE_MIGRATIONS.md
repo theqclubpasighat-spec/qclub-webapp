@@ -13,3 +13,13 @@
    - Adds `actual_frames_played` and `played_frame_history` to `tournament_draw_fixtures`.
    - Updates `qclub_complete_and_advance_fixture` (with backward-compatible defaults `p_completion_type`, `p_actual_frames_played`, `p_frame_history`) so walkovers always record `actual_frames_played = 0`.
    - Creates `public.tournament_settlements` (with RLS + partial unique active lock index) and `qclub_lock_tournament_settlement` + `qclub_reverse_tournament_settlement` RPCs (restricted to `service_role`).
+
+
+---
+
+## Addendum — 28 December 2026 (P0-25 through P1-30)
+
+- **Added:** `supabase/migrations/20261228100000_tournament_engine_v4.sql`
+  - Replaces `qclub_complete_and_advance_fixture` to validate `actual_frames_played` / `played_frame_history` / score consistency, preserve immutability on exact idempotent retries (`CONFLICTING_COMPLETION_RETRY` on mismatch), and block post-lock mutations (`SETTLEMENT_ALREADY_LOCKED`).
+  - Replaces `qclub_lock_tournament_settlement` to enforce active draw session presence, zero incomplete non-bye competitive fixtures, and declared knockout Final winner (`CHAMPION_NOT_DECLARED`) unless `settlementMode = 'cancelled_refund_only'`.
+- **PGlite Execution:** Verified all 7 tournament migrations execute sequentially from clean state in `tests/tournament-app-integration.test.mjs`. Production database remains untouched.

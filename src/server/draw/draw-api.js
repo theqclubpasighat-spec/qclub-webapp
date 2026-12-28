@@ -139,14 +139,34 @@ export function validateFixtureCompletionInput(body = {}, actor = {}) {
   }
 
   const frameHistory = Array.isArray(body?.frameHistory) ? body.frameHistory : [];
-  const actualFramesPlayed =
-    rawCompletionType === "walkover"
-      ? 0
-      : body?.actualFramesPlayed !== undefined && body?.actualFramesPlayed !== null
-        ? Math.max(0, Math.floor(Number(body.actualFramesPlayed) || 0))
+  let actualFramesPlayed;
+  if (body?.actualFramesPlayed !== undefined && body?.actualFramesPlayed !== null) {
+    const explicitFrames = Number(body.actualFramesPlayed);
+    if (!Number.isInteger(explicitFrames) || explicitFrames < 0) {
+      return { ok: false, statusCode: 400, error: "INVALID_ACTUAL_FRAMES" };
+    }
+    if (rawCompletionType === "walkover" && explicitFrames !== 0) {
+      return { ok: false, statusCode: 400, error: "INVALID_ACTUAL_FRAMES_FOR_WALKOVER" };
+    }
+    if (rawCompletionType === "normal") {
+      if (frameHistory.length > 0 && explicitFrames !== frameHistory.length) {
+        return { ok: false, statusCode: 400, error: "INCONSISTENT_FRAME_HISTORY" };
+      }
+      if (explicitFrames !== rawScore1 + rawScore2) {
+        return { ok: false, statusCode: 400, error: "INCONSISTENT_ACTUAL_FRAMES_SCORE" };
+      }
+    } else if (frameHistory.length > 0 && explicitFrames < frameHistory.length) {
+      return { ok: false, statusCode: 400, error: "INCONSISTENT_FRAME_HISTORY" };
+    }
+    actualFramesPlayed = rawCompletionType === "walkover" ? 0 : explicitFrames;
+  } else {
+    actualFramesPlayed =
+      rawCompletionType === "walkover"
+        ? 0
         : frameHistory.length > 0
           ? frameHistory.length
           : rawScore1 + rawScore2;
+  }
 
   return {
     ok: true,
@@ -726,6 +746,8 @@ export async function handleTournamentDrawAndDisplayRoutes({
         const msg = String(rpcErr.message || "");
         const conflictCodes = [
           "FIXTURE_ALREADY_COMPLETED",
+          "CONFLICTING_COMPLETION_RETRY",
+          "SETTLEMENT_ALREADY_LOCKED",
           "DRAW_SESSION_NOT_ACTIVE",
           "DOWNSTREAM_MATCH_ALREADY_STARTED",
           "CONFLICTING_DOWNSTREAM_PLAYER",
@@ -753,7 +775,7 @@ export async function handleTournamentDrawAndDisplayRoutes({
     if (method === "GET" && action === "finance") {
       const auth = await requireAuth(req, res, ["ADMIN", "STAFF"]);
       if (!auth) return;
-      const [{ data: stateRow }, activeDraw, { data: settlementRows }] = await Promise.all([
+      const [{ data: stateRow, error: stateErr }, activeDraw, { data: settlementRows, error: stlErr }] = await Promise.all([
         supabase.from("qclub_state").select("state").eq("key", "main").single(),
         store.getActiveSession(tournamentId),
         supabase
@@ -762,20 +784,59 @@ export async function handleTournamentDrawAndDisplayRoutes({
           .eq("tournament_id", tournamentId)
           .order("revision", { ascending: false }),
       ]);
+      if (stateErr) {
+        return json(res, 500, { ok: false, error: "STATE_READ_FAILED" });
+      }
+      if (stlErr) {
+        return json(res, 500, { ok: false, error: "SETTLEMENT_HISTORY_READ_FAILED" });
+      }
       const appState = stateRow?.state || {};
-      const tournament = (appState.tournaments || []).find((t) => t.id === tournamentId) || { id: tournamentId };
-      const settlement = calculateTournamentSettlement({
+      const tournament = (appState.tournaments || []).find((t) => t.id === tournamentId);
+      if (!tournament) {
+        return json(res, 404, { ok: false, error: "TOURNAMENT_NOT_FOUND" });
+      }
+      const recalculated = calculateTournamentSettlement({
         tournament,
         registrations: tournament.registrations || [],
         paymentEvents: tournament.paymentEvents || [],
         refundEvents: tournament.refundEvents || [],
         fixtures: activeDraw?.fixtures || [],
         adjustments: tournament.financialAdjustments || [],
+        drawSession: activeDraw || null,
+        settlementMode: req.query?.settlementMode || "final",
       });
+      const activeLocked = (settlementRows || []).find((s) => s.status === "locked") || null;
+      let auditDiscrepancy = false;
+      let auditDiscrepancyDetails = null;
+      if (activeLocked?.summary) {
+        const ls = activeLocked.summary;
+        const diffs = [];
+        if (Number(ls.confirmedNetCollection) !== Number(recalculated.confirmedNetCollection)) {
+          diffs.push(`confirmedNetCollection: locked=${ls.confirmedNetCollection}, current=${recalculated.confirmedNetCollection}`);
+        }
+        if (Number(ls.tableRevenue) !== Number(recalculated.tableRevenue)) {
+          diffs.push(`tableRevenue: locked=${ls.tableRevenue}, current=${recalculated.tableRevenue}`);
+        }
+        if (Number(ls.distributablePrizePool) !== Number(recalculated.distributablePrizePool)) {
+          diffs.push(`distributablePrizePool: locked=${ls.distributablePrizePool}, current=${recalculated.distributablePrizePool}`);
+        }
+        if (Number(ls.chargeableFrames) !== Number(recalculated.chargeableFrames)) {
+          diffs.push(`chargeableFrames: locked=${ls.chargeableFrames}, current=${recalculated.chargeableFrames}`);
+        }
+        if (diffs.length > 0) {
+          auditDiscrepancy = true;
+          auditDiscrepancyDetails = diffs;
+        }
+      }
       return json(res, 200, {
         ok: true,
         tournamentId,
-        settlement,
+        settlement: activeLocked?.summary || recalculated,
+        recalculated,
+        lockedSettlement: activeLocked,
+        isLocked: Boolean(activeLocked),
+        auditDiscrepancy,
+        auditDiscrepancyDetails,
         settlementHistory: settlementRows || [],
         fixtureCount: (activeDraw?.fixtures || []).length,
       });
@@ -790,13 +851,26 @@ export async function handleTournamentDrawAndDisplayRoutes({
         req.body?.expectedRevision !== undefined && req.body?.expectedRevision !== null
           ? Number(req.body.expectedRevision)
           : null;
+      const settlementMode =
+        String(req.body?.settlementMode || "final").trim().toLowerCase() === "cancelled_refund_only"
+          ? "cancelled_refund_only"
+          : "final";
 
-      const [{ data: stateRow }, activeDraw] = await Promise.all([
+      const [{ data: stateRow, error: stateErr }, activeDraw] = await Promise.all([
         supabase.from("qclub_state").select("state").eq("key", "main").single(),
         store.getActiveSession(tournamentId),
       ]);
+      if (stateErr) {
+        return json(res, 500, { ok: false, error: "STATE_READ_FAILED" });
+      }
       const appState = stateRow?.state || {};
-      const tournament = (appState.tournaments || []).find((t) => t.id === tournamentId) || { id: tournamentId };
+      const tournament = (appState.tournaments || []).find((t) => t.id === tournamentId);
+      if (!tournament) {
+        return json(res, 404, { ok: false, error: "TOURNAMENT_NOT_FOUND" });
+      }
+      if (settlementMode !== "cancelled_refund_only" && !activeDraw) {
+        return json(res, 404, { ok: false, error: "DRAW_NOT_FOUND" });
+      }
       const settlement = calculateTournamentSettlement({
         tournament,
         registrations: tournament.registrations || [],
@@ -804,6 +878,8 @@ export async function handleTournamentDrawAndDisplayRoutes({
         refundEvents: tournament.refundEvents || [],
         fixtures: activeDraw?.fixtures || [],
         adjustments: tournament.financialAdjustments || [],
+        drawSession: activeDraw || null,
+        settlementMode,
       });
       const eligibility = validateSettlementEligibility(settlement);
       if (!eligibility.eligible) {
@@ -829,7 +905,14 @@ export async function handleTournamentDrawAndDisplayRoutes({
 
       if (rpcErr) {
         const msg = String(rpcErr.message || "");
-        const status = msg.includes("ALREADY_LOCKED") || msg.includes("REVISION_CONFLICT") ? 409 : 400;
+        const status = msg.includes("DRAW_NOT_FOUND")
+          ? 404
+          : msg.includes("ALREADY_LOCKED") ||
+              msg.includes("REVISION_CONFLICT") ||
+              msg.includes("TOURNAMENT_NOT_COMPLETED") ||
+              msg.includes("CHAMPION_NOT_DECLARED")
+            ? 409
+            : 400;
         return json(res, status, { ok: false, error: msg || "SETTLEMENT_LOCK_FAILED" });
       }
       return json(res, 200, { ok: true, ...rpcRes });
@@ -842,6 +925,20 @@ export async function handleTournamentDrawAndDisplayRoutes({
       const reason = safeText(req.body?.reason || "", 300);
       if (!settlementId) return json(res, 400, { ok: false, error: "SETTLEMENT_ID_REQUIRED" });
       if (!reason) return json(res, 400, { ok: false, error: "REVERSAL_REASON_REQUIRED" });
+
+      const { data: stateRow, error: stateErr } = await supabase
+        .from("qclub_state")
+        .select("state")
+        .eq("key", "main")
+        .single();
+      if (stateErr) {
+        return json(res, 500, { ok: false, error: "STATE_READ_FAILED" });
+      }
+      const appState = stateRow?.state || {};
+      const tournament = (appState.tournaments || []).find((t) => t.id === tournamentId);
+      if (!tournament) {
+        return json(res, 404, { ok: false, error: "TOURNAMENT_NOT_FOUND" });
+      }
 
       const { data: rpcRes, error: rpcErr } = await supabase.rpc("qclub_reverse_tournament_settlement", {
         p_tournament_id: tournamentId,

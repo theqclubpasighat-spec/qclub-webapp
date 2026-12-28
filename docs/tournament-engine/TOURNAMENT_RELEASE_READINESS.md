@@ -22,3 +22,12 @@
 1. **Live Supabase RLS & Multi-Client Concurrency:** PGlite runs single-process without Supabase Auth/RLS enforcement.
 2. **Multi-Session Playwright Browser E2E:** `playwright` is not installed locally; requires isolated staging Supabase environment.
 3. **Physical Club Hardware & Black Ball Rehearsal Comparison:** Club 55" TV, laptop, HDMI monitor, JBL speaker, and comparison with the private rehearsal source package.
+
+
+---
+
+## Addendum — 28 December 2026 (P0-25 through P1-30)
+
+- **Overall Engineering Readiness:** All `P0-01` through `P1-30` defects are resolved on `feature/tournament-draw-engine` with 41/41 non-skipped tournament tests passing and clean `vite build`.
+- **Release Gate:** See `docs/tournament-engine/TOURNAMENT_MASTER_RELEASE_CHECKLIST.md` for the per-module `GO` / `CONDITIONAL GO` verdicts.
+- **Production Status:** Untouched. Staging migration & owner physical club TV/scoring smoke test remain required before merging to `main`.

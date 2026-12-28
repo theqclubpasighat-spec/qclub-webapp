@@ -10,3 +10,10 @@
      - Existing `tournament_draw_fixtures` rows and historical data remain 100% intact.
 3. **QClubLedger & Payments Isolation:**
    - Zero billing, Cashfree, or inventory tables are modified by any tournament engine change.
+
+
+---
+
+## Addendum — 28 December 2026 (P0-25 through P1-30)
+
+- **v4 Migration Rollback (`20261228100000_tournament_engine_v4.sql`):** `v4` only replaces the bodies of `qclub_complete_and_advance_fixture` and `qclub_lock_tournament_settlement` without altering tables or columns. Rolling back `v4` requires only re-applying the `v3` function definitions from `20261228000000_tournament_engine_v3.sql`. Zero data loss risk.

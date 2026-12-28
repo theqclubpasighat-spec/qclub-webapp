@@ -45,6 +45,31 @@ const PENDING_REFUND_STATUSES = new Set(["pending", "processing"]);
 
 export function validateSettlementEligibility(summary = {}) {
   const blockingReasons = [];
+  const mode = String(summary.settlementMode || "final").toLowerCase();
+  if (!summary.tournamentId) {
+    blockingReasons.push("TOURNAMENT_NOT_FOUND");
+  }
+  if (mode === "cancelled_refund_only") {
+    if (summary.tournamentLifecycle !== "cancelled" && summary.tournamentLifecycle !== "abandoned") {
+      blockingReasons.push("TOURNAMENT_NOT_CANCELLED");
+    }
+    if ((summary.unresolvedActiveMatches || 0) > 0) {
+      blockingReasons.push("UNRESOLVED_ACTIVE_MATCHES");
+    }
+  } else {
+    if (summary.tournamentLifecycle === "cancelled" || summary.tournamentLifecycle === "abandoned") {
+      blockingReasons.push("CANCELLED_TOURNAMENT_REQUIRES_REFUND_CLOSURE");
+    }
+    if (!summary.hasActiveDraw) {
+      blockingReasons.push("DRAW_NOT_FOUND");
+    } else if ((summary.totalCompetitiveMatches || 0) === 0) {
+      blockingReasons.push("NO_COMPETITIVE_FIXTURES");
+    } else if ((summary.pendingCompetitiveMatches || 0) > 0) {
+      blockingReasons.push("TOURNAMENT_NOT_COMPLETED");
+    } else if (summary.isKnockoutDraw && (!summary.championId || !summary.runnerUpId)) {
+      blockingReasons.push("CHAMPION_OR_RUNNER_UP_MISSING");
+    }
+  }
   if (summary.reconciliationWarning || (summary.discrepancies || []).length > 0) {
     blockingReasons.push("RECONCILIATION_DISCREPANCY");
   }
@@ -78,6 +103,8 @@ export function calculateTournamentSettlement({
   refundEvents = [],
   fixtures = [],
   adjustments = [],
+  drawSession = null,
+  settlementMode = "final",
 } = {}) {
   const entryFee = Math.max(0, Number(tournament?.entryFee ?? 3000) || 0);
   const tableChargeRate = Math.max(0, Number(tournament?.tableChargeRate ?? 200) || 0);
@@ -468,9 +495,64 @@ export function calculateTournamentSettlement({
     ? 0
     : Math.max(0, distributablePrizePool - winnerPrize - runnerUpPrize);
 
+  const normalizedMode = String(settlementMode || "final").trim().toLowerCase() === "cancelled_refund_only"
+    ? "cancelled_refund_only"
+    : "final";
+  const tournamentLifecycle = String(
+    tournament?.status || tournament?.lifecycleState || (tournament?.id ? "active" : "")
+  ).trim().toLowerCase();
+  const nonByeFixtures = (fixtures || []).filter((f) => !f?.isBye && !f?.is_bye);
+  const totalCompetitiveMatches = nonByeFixtures.length;
+  const completedCompetitiveMatches = nonByeFixtures.filter(
+    (f) => String(f?.status || "").toLowerCase() === "completed"
+  ).length;
+  const pendingCompetitiveMatches = Math.max(0, totalCompetitiveMatches - completedCompetitiveMatches);
+  const unresolvedActiveMatches = nonByeFixtures.filter((f) =>
+    ["in_progress", "live"].includes(String(f?.status || "").toLowerCase())
+  ).length;
+  const isKnockoutDraw =
+    nonByeFixtures.some((f) => Boolean(f?.feedsIntoMatch || f?.feeds_into_match)) ||
+    String(drawSession?.drawMode || drawSession?.draw_mode || "").toLowerCase() === "knockout";
+  const finalCandidates = nonByeFixtures
+    .filter((f) => !f?.feedsIntoMatch && !f?.feeds_into_match)
+    .sort((a, b) => Number(b?.roundOrder || b?.round_order || 0) - Number(a?.roundOrder || a?.round_order || 0));
+  const finalFixture = isKnockoutDraw ? finalCandidates[0] || null : null;
+  const championId =
+    finalFixture && String(finalFixture.status || "").toLowerCase() === "completed"
+      ? String(finalFixture.winnerId || finalFixture.winner_id || "").trim() || null
+      : null;
+  const fp1 = finalFixture ? String(finalFixture.player1Id || finalFixture.player1_id || "").trim() : "";
+  const fp2 = finalFixture ? String(finalFixture.player2Id || finalFixture.player2_id || "").trim() : "";
+  const runnerUpId = championId
+    ? championId === fp1
+      ? fp2 || null
+      : championId === fp2
+        ? fp1 || null
+        : null
+    : null;
+  const hasActiveDraw = Boolean(drawSession?.id) || totalCompetitiveMatches > 0;
+  const tournamentCompleted =
+    hasActiveDraw &&
+    totalCompetitiveMatches > 0 &&
+    pendingCompetitiveMatches === 0 &&
+    (!isKnockoutDraw || Boolean(championId && runnerUpId));
+  const isProvisional = !tournamentCompleted && normalizedMode !== "cancelled_refund_only";
+
   const summary = {
     tournamentId: tournament?.id || "",
     tournamentName: tournament?.name || "",
+    tournamentLifecycle,
+    settlementMode: normalizedMode,
+    hasActiveDraw,
+    isKnockoutDraw,
+    totalCompetitiveMatches,
+    completedCompetitiveMatches,
+    pendingCompetitiveMatches,
+    unresolvedActiveMatches,
+    championId,
+    runnerUpId,
+    tournamentCompleted,
+    isProvisional,
     entryFee,
     totalRegistrations: regMap.size,
     registeredParticipants: activeRegistrationsCount,

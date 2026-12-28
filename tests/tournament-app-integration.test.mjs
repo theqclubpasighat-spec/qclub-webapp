@@ -17,6 +17,7 @@ const MIGRATION_FILES = [
   "20261225000000_tournament_engine_v2.sql",
   "20261227000000_tournament_draw_session_v2.sql",
   "20261228000000_tournament_engine_v3.sql",
+  "20261228100000_tournament_engine_v4.sql",
 ];
 
 async function createAppDb() {
@@ -343,4 +344,251 @@ test("P0-24 + P0-16 + P0-20 + P1-21 + P1-23: Full 8-player app workflow (BO7 fin
   });
   assert.equal(lock2.statusCode, 200);
   assert.equal(lock2.payload.settlement.revision, 2);
+});
+
+test("P0-25 & P0-26: Nonexistent tournament returns 404 and premature settlement lock is rejected at API & DB", async () => {
+  const db = await createAppDb();
+  const supabase = createPgliteSupabaseAdapter(db);
+  const tid = "t_premature_25";
+
+  const players = Array.from({ length: 4 }, (_, i) => ({
+    id: `p25_${i + 1}`,
+    name: `Player ${i + 1}`,
+  }));
+
+  await db.query(`INSERT INTO public.qclub_state (key, state) VALUES ('main', $1::jsonb)`, [
+    JSON.stringify({
+      players,
+      tournaments: [
+        {
+          id: tid,
+          name: "Premature Test Open",
+          status: "registration_open",
+          format: "knockout",
+          entryFee: 3000,
+          roundBestOf: { semifinal: 3, final: 5 },
+          registrations: players.map((p) => ({ playerId: p.id, paymentStatus: "paid" })),
+          paymentEvents: players.map((p, i) => ({
+            paymentId: `pay25_${i + 1}`,
+            playerId: p.id,
+            method: "cash",
+            amount: 3000,
+            status: "confirmed",
+          })),
+        },
+      ],
+    }),
+  ]);
+
+  // P0-26: Nonexistent tournament "unknown" on GET /finance, POST /lock-settlement, POST /reverse-settlement
+  const unknownFin = await callDrawApi(supabase, {
+    method: "GET",
+    pathParts: ["tournaments", "draw", "unknown", "finance"],
+  });
+  assert.equal(unknownFin.statusCode, 404);
+  assert.equal(unknownFin.payload.error, "TOURNAMENT_NOT_FOUND");
+
+  const unknownLock = await callDrawApi(supabase, {
+    method: "POST",
+    pathParts: ["tournaments", "draw", "unknown", "lock-settlement"],
+    body: { operationId: "op_unknown_1", expectedRevision: 0 },
+  });
+  assert.equal(unknownLock.statusCode, 404);
+  assert.equal(unknownLock.payload.error, "TOURNAMENT_NOT_FOUND");
+
+  const unknownRev = await callDrawApi(supabase, {
+    method: "POST",
+    pathParts: ["tournaments", "draw", "unknown", "reverse-settlement"],
+    body: { settlementId: "00000000-0000-0000-0000-000000000001", reason: "test" },
+  });
+  assert.equal(unknownRev.statusCode, 404);
+  assert.equal(unknownRev.payload.error, "TOURNAMENT_NOT_FOUND");
+
+  const stlCount = await db.query(`SELECT count(*)::int AS cnt FROM public.tournament_settlements`);
+  assert.equal(stlCount.rows[0].cnt, 0);
+
+  // P0-25A: Lock before draw -> 404 DRAW_NOT_FOUND
+  const beforeDrawLock = await callDrawApi(supabase, {
+    method: "POST",
+    pathParts: ["tournaments", "draw", tid, "lock-settlement"],
+    body: { operationId: "op_before_draw", expectedRevision: 0 },
+  });
+  assert.equal(beforeDrawLock.statusCode, 404);
+  assert.equal(beforeDrawLock.payload.error, "DRAW_NOT_FOUND");
+
+  // Execute 4-player draw
+  const execRes = await callDrawApi(supabase, {
+    method: "POST",
+    pathParts: ["tournaments", "draw", tid, "execute"],
+    body: { participants: players, config: { drawMode: "knockout" } },
+  });
+  assert.equal(execRes.statusCode, 200);
+
+  // P0-25B: Lock immediately after draw with 0 matches completed -> 409
+  const afterDrawLock = await callDrawApi(supabase, {
+    method: "POST",
+    pathParts: ["tournaments", "draw", tid, "lock-settlement"],
+    body: { operationId: "op_after_draw", expectedRevision: 0 },
+  });
+  assert.equal(afterDrawLock.statusCode, 409);
+  assert.ok(afterDrawLock.payload.blockingReasons.includes("TOURNAMENT_NOT_COMPLETED"));
+
+  // Direct DB RPC bypass attempt while incomplete must ALSO be rejected by PostgreSQL
+  await assert.rejects(
+    () =>
+      db.query(
+        `SELECT public.qclub_lock_tournament_settlement($1, $2, 0, '{"settlementMode":"final"}'::jsonb, '[]'::jsonb, '[]'::jsonb, 'admin', 'ADMIN', NULL)`,
+        [tid, "op_db_bypass"]
+      ),
+    /TOURNAMENT_NOT_COMPLETED/
+  );
+});
+
+test("P0-27 & P1-29: Locked settlement prevents post-lock fixture mutation & handles concurrent lock attempts", async () => {
+  const db = await createAppDb();
+  const supabase = createPgliteSupabaseAdapter(db);
+  const tid = "t_postlock_27";
+
+  const players = Array.from({ length: 8 }, (_, i) => ({
+    id: `p27_${i + 1}`,
+    name: `Player ${i + 1}`,
+  }));
+
+  await db.query(`INSERT INTO public.qclub_state (key, state) VALUES ('main', $1::jsonb)`, [
+    JSON.stringify({
+      players,
+      tournaments: [
+        {
+          id: tid,
+          name: "Post-Lock Immutability Open",
+          status: "in_progress",
+          format: "knockout",
+          entryFee: 3000,
+          tableChargeRate: 200,
+          tableChargeUnit: "per_frame",
+          roundBestOf: { quarterfinal: 3, semifinal: 3, final: 7 },
+          registrations: players.map((p) => ({ playerId: p.id, paymentStatus: "paid" })),
+          paymentEvents: players.map((p, i) => ({
+            paymentId: `pay27_${i + 1}`,
+            playerId: p.id,
+            method: "cash",
+            amount: 3000,
+            status: "confirmed",
+          })),
+        },
+      ],
+    }),
+  ]);
+
+  const execRes = await callDrawApi(supabase, {
+    method: "POST",
+    pathParts: ["tournaments", "draw", tid, "execute"],
+    body: { participants: players, config: { drawMode: "knockout" } },
+  });
+  assert.equal(execRes.statusCode, 200);
+
+  let lastFinalBody = null;
+  for (const roundNum of [1, 2, 3]) {
+    const drawRes = await callDrawApi(supabase, {
+      method: "GET",
+      pathParts: ["tournaments", "draw", tid],
+    });
+    const roundFixtures = drawRes.payload.session.fixtures.filter((f) => f.roundNumber === roundNum && !f.isBye);
+    for (let idx = 0; idx < roundFixtures.length; idx++) {
+      const fx = roundFixtures[idx];
+      let state = createInitialSnookerMatchState({
+        matchId: fx.id,
+        tournamentId: tid,
+        tableKey: (fx.tableNumber || "T1").toLowerCase(),
+        bestOfFrames: fx.bestOfFrames,
+        player1: { id: fx.player1Id, name: fx.player1Id },
+        player2: { id: fx.player2Id, name: fx.player2Id },
+      });
+      if (roundNum === 1 && idx === 0) {
+        state = applySnookerScoringAction(state, { type: "WALKOVER", winnerSlot: 1 });
+      } else {
+        const framesToWin = Math.ceil(fx.bestOfFrames / 2);
+        for (let f = 0; f < framesToWin; f++) {
+          state = applySnookerScoringAction(state, { type: "POT", ball: "red" });
+          state = applySnookerScoringAction(state, { type: "COMPLETE_FRAME" });
+        }
+      }
+      const body = {
+        fixtureId: fx.id,
+        matchId: fx.id,
+        tableKey: (fx.tableNumber || "T1").toLowerCase(),
+        bestOfFrames: fx.bestOfFrames,
+        player1Id: fx.player1Id,
+        player1Name: fx.player1Id,
+        player2Id: fx.player2Id,
+        player2Name: fx.player2Id,
+        score1: state.player1.frames,
+        score2: state.player2.frames,
+        highestBreak1: state.player1.highestBreak,
+        highestBreak2: state.player2.highestBreak,
+        winnerId: state.winnerId || fx.player1Id,
+        completedBreaks: state.completedBreaks,
+        completionType: state.completionType || "normal",
+        actualFramesPlayed: state.completionType === "walkover" ? 0 : state.frameHistory.length,
+        frameHistory: state.frameHistory,
+      };
+      if (roundNum === 3) lastFinalBody = body;
+      const compRes = await callDrawApi(supabase, {
+        method: "POST",
+        pathParts: ["tournaments", "draw", tid, "complete-fixture"],
+        body,
+      });
+      assert.equal(compRes.statusCode, 200);
+    }
+  }
+
+  // P1-29: Concurrent lock attempts with Promise.all
+  const [cLock1, cLock2, cLock3] = await Promise.all([
+    callDrawApi(supabase, {
+      method: "POST",
+      pathParts: ["tournaments", "draw", tid, "lock-settlement"],
+      body: { operationId: "op_conc_A", expectedRevision: 0 },
+    }),
+    callDrawApi(supabase, {
+      method: "POST",
+      pathParts: ["tournaments", "draw", tid, "lock-settlement"],
+      body: { operationId: "op_conc_B", expectedRevision: 0 },
+    }),
+    callDrawApi(supabase, {
+      method: "POST",
+      pathParts: ["tournaments", "draw", tid, "lock-settlement"],
+      body: { operationId: "op_conc_A", expectedRevision: 0 },
+    }),
+  ]);
+  const lockedSuccesses = [cLock1, cLock2, cLock3].filter((r) => r.statusCode === 200);
+  const lockedConflicts = [cLock1, cLock2, cLock3].filter((r) => r.statusCode === 409);
+  assert.ok(lockedSuccesses.length >= 1, "At least one concurrent lock with op_conc_A must succeed");
+  assert.equal(lockedConflicts.length, 1, "Exactly one conflicting operationId must receive 409");
+
+  // P0-27: Exact reproduction — resubmit Final with actualFramesPlayed: 0 (must fail!)
+  const tamperedRetry = await callDrawApi(supabase, {
+    method: "POST",
+    pathParts: ["tournaments", "draw", tid, "complete-fixture"],
+    body: { ...lastFinalBody, actualFramesPlayed: 0 },
+  });
+  assert.ok(tamperedRetry.statusCode === 400 || tamperedRetry.statusCode === 409);
+
+  // Exact idempotent retry must succeed WITHOUT changing any financials
+  const exactRetry = await callDrawApi(supabase, {
+    method: "POST",
+    pathParts: ["tournaments", "draw", tid, "complete-fixture"],
+    body: lastFinalBody,
+  });
+  assert.equal(exactRetry.statusCode, 200);
+  assert.equal(exactRetry.payload.idempotent, true);
+
+  const finAfter = await callDrawApi(supabase, {
+    method: "GET",
+    pathParts: ["tournaments", "draw", tid, "finance"],
+  });
+  assert.equal(finAfter.statusCode, 200);
+  assert.equal(finAfter.payload.isLocked, true);
+  assert.equal(finAfter.payload.auditDiscrepancy, false);
+  assert.equal(finAfter.payload.settlement.tableRevenue, 2800);
+  assert.equal(finAfter.payload.settlement.distributablePrizePool, 21200);
 });

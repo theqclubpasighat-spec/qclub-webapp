@@ -8,3 +8,15 @@
 | DEF-04 | P1 | `tournament-draw-helpers.js`, `tournament-knockout-engine.js` | `generateKnockoutFixtures` lacked proper preliminary-round + bye formula for non-powers-of-2 (`N=4..19`) and had no downstream winner advancement. Replaced with `buildSingleEliminationBracket` + `advanceWinnerInFixtures`. | FIXED & TESTED |
 | DEF-05 | P1 | `tv-pro-broadcast.jsx`, `snooker-tournament-display.jsx` | `/tv-pro` only had 4 channel modes and no connection status pill. Expanded to all 12 channels + `tvTournamentId` + live sync badge. | IMPLEMENTED |
 | DEF-06 | P1 | `App.jsx` (`Tournaments`) | Used `window.prompt()`, lacked 10-state lifecycle, per-round BO1-BO9, reds count, and financial settlement. Replaced with `TournamentConfigModal` & `TournamentSettlementModal`. | IMPLEMENTED & TESTED |
+
+
+---
+
+## Addendum — 28 December 2026 (P0-25 through P1-30)
+
+- **P0-25 (Premature Settlement Locking):** RESOLVED. Enforced across `validateSettlementEligibility`, `draw-api.js`, `qclub_lock_tournament_settlement` (v4), and `TournamentSettlementModal`. Added `cancelled_refund_only` closure mode and provisional estimate labeling.
+- **P0-26 (Nonexistent Tournament Settlement):** RESOLVED. Removed permissive `|| { id: tournamentId }` fallback in `GET /finance`, `POST /lock-settlement`, and `POST /reverse-settlement`; returns `404 TOURNAMENT_NOT_FOUND` and `500 STATE_READ_FAILED`.
+- **P0-27 (Post-Lock Financial Mutation — INR 800 Discrepancy):** RESOLVED. `qclub_complete_and_advance_fixture` (v4) rejects contradictory `actualFramesPlayed`, leaves exact idempotent retries immutable, blocks post-lock completions (`409 SETTLEMENT_ALREADY_LOCKED`), and `GET /finance` returns `lockedSettlement.summary` as primary alongside `recalculated` + `auditDiscrepancy`.
+- **P0-28 (Offline Settlement Fallback):** RESOLVED. Removed local `createLockedSettlementSnapshot` fallback in `TournamentSettlementModal.handleLock`; locking disabled offline/on fetch error while preserving `pendingOperationId`.
+- **P1-29 (Concurrent Settlement Testing):** RESOLVED. Added `Promise.all` concurrent lock & retry tests in `tests/tournament-app-integration.test.mjs` (noting PGlite single-process serialization vs multi-connection PostgreSQL).
+- **P1-30 (Master Release Checklist):** RESOLVED. Created `TOURNAMENT_MASTER_RELEASE_CHECKLIST.md` with P0-01..P1-30 status and Module A–J verdicts.

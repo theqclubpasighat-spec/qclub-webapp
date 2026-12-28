@@ -15,3 +15,14 @@
    - When the winning frame is completed, the match automatically locks and syncs to Standings, Knockout Progression, and TV.
 6. **Financial Settlement (`/tournaments` -> `₹ Finance`):**
    - View confirmed collections, chargeable frames/matches (excluding byes & walkovers), table charges, and distributable winner/runner-up payouts, then click `Print Settlement`.
+
+
+---
+
+## Addendum — 28 December 2026 (P0-25 through P1-30)
+
+- **Settlement Locking Rules for Staff & Admins:**
+  1. During an active tournament, the Settlement modal displays a **PROVISIONAL ESTIMATE** (read-only). Final settlement locking is disabled until every competitive match (including the Final) is completed and a Champion & Runner-Up are declared.
+  2. If a tournament is **Cancelled**, use the dedicated `cancelled_refund_only` closure mode rather than final prize settlement.
+  3. **Offline / Poor Connectivity:** If the club loses internet, the modal displays an indicative read-only preview and disables **Confirm & Lock Settlement**. If a lock request encounters a network drop mid-flight, retry once reconnected — the modal preserves the same operation ID so no duplicate settlement is created.
+  4. Once **LOCKED**, completed fixtures cannot be altered unless an Admin performs an authorized **Reverse Settlement** with a recorded reason first.

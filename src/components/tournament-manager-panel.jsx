@@ -1,8 +1,5 @@
 import React, { useMemo, useState } from "react";
-import {
-  calculateTournamentSettlement,
-  createLockedSettlementSnapshot,
-} from "../lib/tournament-finance.js";
+import { calculateTournamentSettlement } from "../lib/tournament-finance.js";
 import { DEFAULT_ROUND_BEST_OF } from "../lib/tournament-knockout-engine.js";
 
 export const TOURNAMENT_LIFECYCLE_STATES = [
@@ -182,7 +179,9 @@ export function TournamentConfigModal({ initial, onSave, onClose }) {
 
 export function TournamentSettlementModal({ tournament, fixtures = [], onLockSettlement, onClose }) {
   const [serverData, setServerData] = useState(null);
+  const [serverLoadFailed, setServerLoadFailed] = useState(false);
   const [serverError, setServerError] = useState("");
+  const [pendingOperationId, setPendingOperationId] = useState("");
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState({
     participants: false,
@@ -208,12 +207,25 @@ export function TournamentSettlementModal({ tournament, fixtures = [], onLockSet
           cache: "no-store",
         });
         const json = await res.json().catch(() => null);
-        if (!cancelled && res.ok && json?.ok && json?.settlement) {
-          setServerData(json);
-          setServerError("");
+        if (!cancelled) {
+          if (res.ok && json?.ok && json?.settlement) {
+            setServerData(json);
+            setServerLoadFailed(false);
+            setServerError("");
+          } else {
+            setServerLoadFailed(true);
+            setServerError(
+              json?.error
+                ? `Authoritative finance unavailable (${json.error}) — showing indicative read-only calculation. Locking disabled.`
+                : "Authoritative finance unavailable — showing indicative read-only calculation. Locking disabled."
+            );
+          }
         }
       } catch {
-        // Fallback to local calculation if offline
+        if (!cancelled) {
+          setServerLoadFailed(true);
+          setServerError("Offline or server unreachable — showing indicative read-only calculation. Authoritative settlement locking is disabled.");
+        }
       }
     }
     loadAuthoritativeFinance();
@@ -237,15 +249,17 @@ export function TournamentSettlementModal({ tournament, fixtures = [], onLockSet
 
   const settlement = serverData?.settlement || localFallback;
   const history = serverData?.settlementHistory || (Array.isArray(tournament?.settlementHistory) ? tournament.settlementHistory : []);
-  const activeLocked = history.find((h) => h?.status === "locked");
+  const activeLocked = serverData?.lockedSettlement || history.find((h) => h?.status === "locked");
   const currentMaxRev = history.reduce((max, h) => Math.max(max, Number(h?.revision || 0)), 0);
+  const canAttemptLock = Boolean(serverData) && !serverLoadFailed && !activeLocked && Boolean(settlement.lockEligible);
 
   async function handleLock() {
-    if (busy || !settlement.lockEligible) return;
+    if (busy || !canAttemptLock) return;
     if (!confirm("Confirm and lock this tournament financial settlement? Locked settlements are immutable in audit history.")) return;
     setBusy(true);
     setServerError("");
-    const operationId = `op_stl_${tid}_${Date.now()}`;
+    const operationId = pendingOperationId || `op_stl_${tid}_${Date.now()}`;
+    setPendingOperationId(operationId);
     let token = "";
     try {
       token = sessionStorage.getItem("qclub_admin_access_token_v2") || "";
@@ -261,36 +275,24 @@ export function TournamentSettlementModal({ tournament, fixtures = [], onLockSet
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.ok && json?.settlement) {
+        setPendingOperationId("");
         setServerData((prev) => ({
           ...(prev || {}),
-          settlement,
-          settlementHistory: [json.settlement, ...history],
+          settlement: json.settlement.summary || settlement,
+          lockedSettlement: json.settlement,
+          isLocked: true,
+          settlementHistory: [json.settlement, ...history.filter((h) => h.id !== json.settlement.id)],
         }));
         if (typeof onLockSettlement === "function") onLockSettlement(json.settlement);
         return;
       }
-      if (res.status >= 400 && json?.error) {
-        setServerError(String(json.error));
-        return;
-      }
+      setPendingOperationId("");
+      setServerError(String(json?.error || `Settlement lock failed (HTTP ${res.status})`));
     } catch {
-      // Offline/local fallback when no server endpoint is mounted
+      // Preserve pendingOperationId for safe idempotent retry once reconnected; NEVER create an offline lock
+      setServerError("Network error while locking settlement — authoritative server confirmation required. Retry once reconnected (same operation ID preserved).");
     } finally {
       setBusy(false);
-    }
-
-    if (typeof onLockSettlement === "function") {
-      const snapshot = createLockedSettlementSnapshot({
-        tournament,
-        registrations: tournament?.registrations || [],
-        paymentEvents: tournament?.paymentEvents || [],
-        refundEvents: tournament?.refundEvents || [],
-        fixtures,
-        adjustments: tournament?.financialAdjustments || [],
-        actor: "admin",
-        operationId,
-      });
-      onLockSettlement(snapshot);
     }
   }
 
@@ -349,7 +351,8 @@ export function TournamentSettlementModal({ tournament, fixtures = [], onLockSet
           <div>
             <h2 style={{ margin: 0 }}>Financial Settlement • {tournament?.name}</h2>
             <div className="muted" style={{ fontSize: 12 }}>
-              {serverData ? "Authoritative Server & DB Fixtures" : "Local Snapshot Preview"} • Status: {activeLocked ? "LOCKED" : "OPEN"}
+              {serverData && !serverLoadFailed ? "Authoritative Server & DB Fixtures" : "Offline Indicative Preview (Read-Only)"} • Status:{" "}
+              {activeLocked ? "FINALIZED • LOCKED" : settlement.isProvisional ? "PROVISIONAL ESTIMATE" : "ELIGIBLE FOR FINAL LOCK"}
             </div>
           </div>
           <button type="button" className="btn secondary" onClick={onClose}>✕</button>
@@ -450,7 +453,16 @@ export function TournamentSettlementModal({ tournament, fixtures = [], onLockSet
           </div>
         </div>
 
-        {/* Blocking Discrepancy & Audit Warnings (P0-18) */}
+        {serverData?.auditDiscrepancy ? (
+          <div style={{ marginTop: 12, padding: 10, borderRadius: 8, background: "#7f1d1d", border: "1px solid #f87171", color: "#fff", fontSize: 13 }}>
+            <strong>🚨 AUDIT DISCREPANCY DETECTED:</strong> Underlying tournament records differ from the locked settlement snapshot.
+            {(serverData.auditDiscrepancyDetails || []).map((msg, i) => (
+              <div key={i} style={{ marginTop: 4 }}>• {msg}</div>
+            ))}
+          </div>
+        ) : null}
+
+        {/* Blocking Discrepancy & Audit Warnings (P0-18 / P0-25) */}
         {!settlement.lockEligible ? (
           <div style={{ marginTop: 12, padding: 10, borderRadius: 8, background: "#7f1d1d", color: "#fff", fontSize: 13 }}>
             <strong>⚠️ Settlement Locking Blocked:</strong> {(settlement.lockBlockingReasons || []).join(", ")}
@@ -486,7 +498,7 @@ export function TournamentSettlementModal({ tournament, fixtures = [], onLockSet
 
         <div className="row" style={{ justifyContent: "flex-end", marginTop: 16, gap: 10 }}>
           <button type="button" className="btn" onClick={() => window.print()}>🖨️ Print Settlement</button>
-          {!activeLocked && settlement.lockEligible ? (
+          {canAttemptLock ? (
             <button type="button" className="btn primary" disabled={busy} onClick={handleLock}>
               {busy ? "Locking..." : "🔒 Confirm & Lock Settlement"}
             </button>

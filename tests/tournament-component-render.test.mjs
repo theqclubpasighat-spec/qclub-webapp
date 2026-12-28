@@ -114,5 +114,7 @@ test("P0-01: TvProBroadcastPage, BlackBallDrawCanvas, and TournamentManager moda
     })
   );
   assert.ok(modalHtml.includes("Financial Settlement"));
-  assert.ok(modalHtml.includes("Confirm &amp; Lock Settlement"));
+  assert.ok(modalHtml.includes("Offline Indicative Preview (Read-Only)"));
+  assert.ok(modalHtml.includes("Settlement Locking Blocked:"));
+  assert.ok(!modalHtml.includes("Confirm &amp; Lock Settlement"));
 });

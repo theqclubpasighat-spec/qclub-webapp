@@ -22,3 +22,15 @@
 | 20–21 | Security, RLS, offline/cache recovery | IMPLEMENTED AND UNIT TESTED | `security-foundation.test.mjs` passes; `qclub_advance_knockout_winner` restricted to `service_role` |
 | 22 | Database migration live execution (`20261225000000_tournament_engine_v2.sql`) | BLOCKED | `docker`/`psql`/`supabase` CLI not installed locally; requires staging DB execution |
 | 22 | Multi-session browser E2E against isolated preview | IMPLEMENTED BUT UNTESTED | Pending preview deployment & browser run in next step |
+
+
+---
+
+## Addendum — 28 December 2026 (P0-25 through P1-30)
+
+- **P0-25 (`Premature Settlement Locking`):** IMPLEMENTED AND INTEGRATION TESTED (`tournament-finance.js`, `draw-api.js`, `20261228100000_tournament_engine_v4.sql`, `tournament-manager-panel.jsx`).
+- **P0-26 (`Nonexistent Tournament 404 Guard`):** IMPLEMENTED AND INTEGRATION TESTED (`draw-api.js`).
+- **P0-27 (`Post-Lock Fixture Immutability`):** IMPLEMENTED AND INTEGRATION TESTED (`20261228100000_tournament_engine_v4.sql`, `draw-api.js`).
+- **P0-28 (`No Offline Settlement Lock`):** IMPLEMENTED AND UNIT/SSR TESTED (`tournament-manager-panel.jsx`, `tests/tournament-component-render.test.mjs`).
+- **P1-29 (`Concurrent Lock & Retry Suite`):** IMPLEMENTED AND PGLITE INTEGRATION TESTED (`tests/tournament-app-integration.test.mjs`).
+- **P1-30 (`Master Release Checklist`):** IMPLEMENTED (`TOURNAMENT_MASTER_RELEASE_CHECKLIST.md`).
