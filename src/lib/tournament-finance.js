@@ -326,6 +326,7 @@ export function calculateTournamentSettlement({
           : "confirmed",
     })),
   ];
+  const confirmedRefundRefs = [];
 
   for (const rf of normalizedRefunds) {
     if (rf.playerId) playersWithRefundEvents.add(rf.playerId);
@@ -361,6 +362,7 @@ export function calculateTournamentSettlement({
     }
     if (!rf.amount || seenRefundIds.has(rf.refundId)) continue;
     seenRefundIds.add(rf.refundId);
+    confirmedRefundRefs.push(rf.refundId);
     refundsTotal += rf.amount;
     if (rf.playerId) {
       refundedPlayers.add(rf.playerId);
@@ -538,11 +540,36 @@ export function calculateTournamentSettlement({
     (!isKnockoutDraw || Boolean(championId && runnerUpId));
   const isProvisional = !tournamentCompleted && normalizedMode !== "cancelled_refund_only";
 
+  const activeDrawSessionId = drawSession?.id ? String(drawSession.id) : null;
+  const participantStatuses = Array.from(regMap.values())
+    .map((r) => ({
+      playerId: r.playerId,
+      paymentStatus: r.paymentStatus,
+      withdrawn: Boolean(r.withdrawn),
+      waived: Boolean(r.waived),
+      amountPaid: Number(confirmedByPlayer.get(r.playerId) || 0),
+      refundAmount: Number(confirmedRefundByPlayer.get(r.playerId) || r.refundAmount || 0),
+    }))
+    .sort((a, b) => a.playerId.localeCompare(b.playerId));
+  const sortedPaymentRefs = [...confirmedPaymentRefs].map(String).sort();
+  const sortedRefundRefs = [...confirmedRefundRefs].map(String).sort();
+  const sortedFixtureRefs = [...fixtureRefs].map(String).sort();
+  const sourceCounts = {
+    registrations: (registrations || []).length,
+    paymentEvents: (paymentEvents || []).length,
+    refundEvents: (refundEvents || []).length,
+    adjustments: (adjustments || []).length,
+    paymentEventsRawSum: (paymentEvents || []).reduce((s, e) => s + Math.max(0, Number(e?.amount || 0) || 0), 0),
+    refundEventsRawSum: (refundEvents || []).reduce((s, e) => s + Math.max(0, Number(e?.amount || 0) || 0), 0),
+    adjustmentsRawSum: (adjustments || []).reduce((s, e) => s + (Number(e?.amount || 0) || 0), 0),
+  };
+
   const summary = {
     tournamentId: tournament?.id || "",
     tournamentName: tournament?.name || "",
     tournamentLifecycle,
     settlementMode: normalizedMode,
+    activeDrawSessionId,
     hasActiveDraw,
     isKnockoutDraw,
     totalCompetitiveMatches,
@@ -597,15 +624,181 @@ export function calculateTournamentSettlement({
     winnerPrize,
     runnerUpPrize,
     roundingRemainder,
-    confirmedPaymentRefs,
-    fixtureRefs,
+    confirmedPaymentRefs: sortedPaymentRefs,
+    confirmedRefundRefs: sortedRefundRefs,
+    fixtureRefs: sortedFixtureRefs,
+    participantStatuses,
+    sourceCounts,
   };
+  summary.inputDigest = computeSettlementInputDigest(summary);
 
   const eligibility = validateSettlementEligibility(summary);
   return {
     ...summary,
     lockEligible: eligibility.eligible,
     lockBlockingReasons: eligibility.blockingReasons,
+  };
+}
+
+function stableHashHex(str) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + (i & 255);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return (h1 >>> 0).toString(16).padStart(8, "0") + (h2 >>> 0).toString(16).padStart(8, "0");
+}
+
+export function computeSettlementInputDigest(summary = {}) {
+  const canonical = JSON.stringify({
+    tournamentId: summary.tournamentId || "",
+    tournamentLifecycle: summary.tournamentLifecycle || "",
+    settlementMode: summary.settlementMode || "final",
+    activeDrawSessionId: summary.activeDrawSessionId || null,
+    entryFee: Number(summary.entryFee || 0),
+    tableChargeUnit: summary.tableChargeUnit || "per_frame",
+    tableChargeRate: Number(summary.tableChargeRate || 0),
+    winnerPct: Number(summary.winnerPct || 0),
+    runnerUpPct: Number(summary.runnerUpPct || 0),
+    grossCollection: Number(summary.grossCollection || 0),
+    refundsTotal: Number(summary.refundsTotal || 0),
+    confirmedNetCollection: Number(summary.confirmedNetCollection || 0),
+    outstandingAmount: Number(summary.outstandingAmount || 0),
+    actualFramesPlayed: Number(summary.actualFramesPlayed || 0),
+    chargeableFrames: Number(summary.chargeableFrames || 0),
+    chargeableMatches: Number(summary.chargeableMatches || 0),
+    walkoverCount: Number(summary.walkoverCount || 0),
+    tableRevenue: Number(summary.tableRevenue || 0),
+    extraDeductions: Number(summary.extraDeductions || 0),
+    distributablePrizePool: Number(summary.distributablePrizePool || 0),
+    winnerPrize: Number(summary.winnerPrize || 0),
+    runnerUpPrize: Number(summary.runnerUpPrize || 0),
+    roundingRemainder: Number(summary.roundingRemainder || 0),
+    championId: summary.championId || null,
+    runnerUpId: summary.runnerUpId || null,
+    confirmedPaymentRefs: [...(summary.confirmedPaymentRefs || [])].map(String).sort(),
+    confirmedRefundRefs: [...(summary.confirmedRefundRefs || [])].map(String).sort(),
+    fixtureRefs: [...(summary.fixtureRefs || [])].map(String).sort(),
+    participantStatuses: [...(summary.participantStatuses || [])].sort((a, b) =>
+      String(a?.playerId || "").localeCompare(String(b?.playerId || ""))
+    ),
+    sourceCounts: summary.sourceCounts || null,
+  });
+  return `dig_${stableHashHex(canonical)}`;
+}
+
+const AUDIT_SCALAR_FIELDS = [
+  { field: "grossCollection", severity: "critical", numeric: true },
+  { field: "confirmedNetCollection", severity: "critical", numeric: true },
+  { field: "cashCollected", severity: "high", numeric: true },
+  { field: "upiCollected", severity: "high", numeric: true },
+  { field: "cashfreeCollected", severity: "high", numeric: true },
+  { field: "refundsTotal", severity: "critical", numeric: true },
+  { field: "outstandingAmount", severity: "high", numeric: true },
+  { field: "entryFee", severity: "high", numeric: true },
+  { field: "tableChargeUnit", severity: "high", numeric: false },
+  { field: "tableChargeRate", severity: "high", numeric: true },
+  { field: "actualFramesPlayed", severity: "high", numeric: true },
+  { field: "chargeableFrames", severity: "high", numeric: true },
+  { field: "chargeableMatches", severity: "high", numeric: true },
+  { field: "tableRevenue", severity: "critical", numeric: true },
+  { field: "walkoverCount", severity: "medium", numeric: true },
+  { field: "extraDeductions", severity: "high", numeric: true },
+  { field: "distributablePrizePool", severity: "critical", numeric: true },
+  { field: "winnerPct", severity: "high", numeric: true },
+  { field: "runnerUpPct", severity: "high", numeric: true },
+  { field: "winnerPrize", severity: "critical", numeric: true },
+  { field: "runnerUpPrize", severity: "critical", numeric: true },
+  { field: "roundingRemainder", severity: "medium", numeric: true },
+  { field: "championId", severity: "critical", numeric: false },
+  { field: "runnerUpId", severity: "critical", numeric: false },
+  { field: "activeDrawSessionId", severity: "high", numeric: false },
+  { field: "settlementMode", severity: "high", numeric: false },
+  { field: "fullyPaidParticipants", severity: "medium", numeric: true },
+  { field: "partiallyPaidParticipants", severity: "medium", numeric: true },
+  { field: "unpaidParticipants", severity: "medium", numeric: true },
+  { field: "withdrawnParticipants", severity: "medium", numeric: true },
+  { field: "refundedParticipants", severity: "medium", numeric: true },
+  { field: "waivedParticipants", severity: "medium", numeric: true },
+];
+
+export function compareSettlementSnapshots(lockedSummary = {}, recalculatedSummary = {}) {
+  const discrepancies = [];
+  for (const spec of AUDIT_SCALAR_FIELDS) {
+    const lv = lockedSummary?.[spec.field];
+    const rv = recalculatedSummary?.[spec.field];
+    if (spec.numeric) {
+      const ln = Number(lv ?? 0);
+      const rn = Number(rv ?? 0);
+      if (ln !== rn) {
+        discrepancies.push({
+          field: spec.field,
+          lockedValue: ln,
+          recalculatedValue: rn,
+          difference: rn - ln,
+          severity: spec.severity,
+        });
+      }
+    } else {
+      const ls = lv ?? null;
+      const rs = rv ?? null;
+      if (String(ls) !== String(rs)) {
+        discrepancies.push({
+          field: spec.field,
+          lockedValue: ls,
+          recalculatedValue: rs,
+          difference: null,
+          severity: spec.severity,
+        });
+      }
+    }
+  }
+
+  const normalizeList = (arr) => JSON.stringify([...(arr || [])].map(String).sort());
+  for (const listField of ["confirmedPaymentRefs", "confirmedRefundRefs", "fixtureRefs"]) {
+    if (lockedSummary?.[listField] !== undefined && normalizeList(lockedSummary[listField]) !== normalizeList(recalculatedSummary?.[listField])) {
+      discrepancies.push({
+        field: listField,
+        lockedValue: [...(lockedSummary[listField] || [])].map(String).sort(),
+        recalculatedValue: [...(recalculatedSummary?.[listField] || [])].map(String).sort(),
+        difference: null,
+        severity: "high",
+      });
+    }
+  }
+
+  if (lockedSummary?.participantStatuses !== undefined) {
+    const normParticipants = (arr) =>
+      JSON.stringify(
+        [...(arr || [])]
+          .map((p) => ({
+            playerId: String(p?.playerId || ""),
+            paymentStatus: String(p?.paymentStatus || ""),
+            withdrawn: Boolean(p?.withdrawn),
+            waived: Boolean(p?.waived),
+            amountPaid: Number(p?.amountPaid || 0),
+            refundAmount: Number(p?.refundAmount || 0),
+          }))
+          .sort((a, b) => a.playerId.localeCompare(b.playerId))
+      );
+    if (normParticipants(lockedSummary.participantStatuses) !== normParticipants(recalculatedSummary?.participantStatuses)) {
+      discrepancies.push({
+        field: "participantStatuses",
+        lockedValue: lockedSummary.participantStatuses,
+        recalculatedValue: recalculatedSummary?.participantStatuses || [],
+        difference: null,
+        severity: "high",
+      });
+    }
+  }
+
+  return {
+    hasDiscrepancy: discrepancies.length > 0,
+    discrepancies,
   };
 }
 

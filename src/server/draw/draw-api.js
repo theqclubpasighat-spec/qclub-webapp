@@ -9,6 +9,7 @@ import {
 import {
   calculateTournamentSettlement,
   validateSettlementEligibility,
+  compareSettlementSnapshots,
 } from "../../lib/tournament-finance.js";
 
 /**
@@ -807,25 +808,18 @@ export async function handleTournamentDrawAndDisplayRoutes({
       });
       const activeLocked = (settlementRows || []).find((s) => s.status === "locked") || null;
       let auditDiscrepancy = false;
+      let auditDiscrepancyItems = [];
       let auditDiscrepancyDetails = null;
       if (activeLocked?.summary) {
-        const ls = activeLocked.summary;
-        const diffs = [];
-        if (Number(ls.confirmedNetCollection) !== Number(recalculated.confirmedNetCollection)) {
-          diffs.push(`confirmedNetCollection: locked=${ls.confirmedNetCollection}, current=${recalculated.confirmedNetCollection}`);
-        }
-        if (Number(ls.tableRevenue) !== Number(recalculated.tableRevenue)) {
-          diffs.push(`tableRevenue: locked=${ls.tableRevenue}, current=${recalculated.tableRevenue}`);
-        }
-        if (Number(ls.distributablePrizePool) !== Number(recalculated.distributablePrizePool)) {
-          diffs.push(`distributablePrizePool: locked=${ls.distributablePrizePool}, current=${recalculated.distributablePrizePool}`);
-        }
-        if (Number(ls.chargeableFrames) !== Number(recalculated.chargeableFrames)) {
-          diffs.push(`chargeableFrames: locked=${ls.chargeableFrames}, current=${recalculated.chargeableFrames}`);
-        }
-        if (diffs.length > 0) {
+        const cmp = compareSettlementSnapshots(activeLocked.summary, recalculated);
+        if (cmp.hasDiscrepancy) {
           auditDiscrepancy = true;
-          auditDiscrepancyDetails = diffs;
+          auditDiscrepancyItems = cmp.discrepancies;
+          auditDiscrepancyDetails = cmp.discrepancies.map(
+            (d) =>
+              `${d.field} [${d.severity}]: locked=${JSON.stringify(d.lockedValue)}, current=${JSON.stringify(d.recalculatedValue)}` +
+              (d.difference !== null ? ` (diff=${d.difference})` : "")
+          );
         }
       }
       return json(res, 200, {
@@ -836,6 +830,7 @@ export async function handleTournamentDrawAndDisplayRoutes({
         lockedSettlement: activeLocked,
         isLocked: Boolean(activeLocked),
         auditDiscrepancy,
+        auditDiscrepancyItems,
         auditDiscrepancyDetails,
         settlementHistory: settlementRows || [],
         fixtureCount: (activeDraw?.fixtures || []).length,
@@ -881,6 +876,14 @@ export async function handleTournamentDrawAndDisplayRoutes({
         drawSession: activeDraw || null,
         settlementMode,
       });
+      const expectedInputDigest = safeText(req.body?.expectedInputDigest || "", 120);
+      if (expectedInputDigest && expectedInputDigest !== settlement.inputDigest) {
+        return json(res, 409, {
+          ok: false,
+          error: "SETTLEMENT_INPUT_CHANGED",
+          settlement,
+        });
+      }
       const eligibility = validateSettlementEligibility(settlement);
       if (!eligibility.eligible) {
         return json(res, 409, {
@@ -910,7 +913,9 @@ export async function handleTournamentDrawAndDisplayRoutes({
           : msg.includes("ALREADY_LOCKED") ||
               msg.includes("REVISION_CONFLICT") ||
               msg.includes("TOURNAMENT_NOT_COMPLETED") ||
-              msg.includes("CHAMPION_NOT_DECLARED")
+              msg.includes("CHAMPION_NOT_DECLARED") ||
+              msg.includes("SETTLEMENT_INPUT_CHANGED") ||
+              msg.includes("OPERATION_ID_CONFLICT")
             ? 409
             : 400;
         return json(res, status, { ok: false, error: msg || "SETTLEMENT_LOCK_FAILED" });

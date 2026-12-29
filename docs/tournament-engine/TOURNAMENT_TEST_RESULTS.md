@@ -23,3 +23,16 @@
   - `tests/tournament-component-render.test.mjs`: 2/2 SSR render tests passed (including `P0-28` offline/incomplete lock button disabled check).
 - **Production Build (`npm run build`):** `vite build` succeeded in 3.77s (`dist/` generated cleanly).
 - **Concurrency Boundary Note (`P1-29`):** PGlite executes concurrent `Promise.all` queries within a single in-process WASM PostgreSQL instance; multi-connection `pg_advisory_xact_lock` contention across separate network sessions is verified by SQL design and should also be smoke-tested against staging Supabase PostgreSQL.
+
+
+---
+
+## Addendum — 29 December 2026 (P0-31 through P1-35)
+
+- **Full Repository Regression Suite (`node --test tests/*.mjs`):**
+  - Total: **301** | Passed: **262** | Failed: **3** (all pre-existing non-tournament tests: `Display ticks between polls...`, `stale food-success environment settings...`, `v2-preview.test.mjs` `cashfree-webhook.js` hash pin) | Skipped: **36** (live Postgres rehearsal tests).
+- **Tournament-Specific Suites:**
+  - `tests/tournament-native-pg-concurrency.test.mjs`: **3/3 passed** (PostgreSQL 19.0 multi-connection).
+  - `tests/tournament-browser-acceptance.test.mjs`: **2/2 passed** (Playwright headless Chrome, 11 routes + mobile + P1-34 reload).
+  - `tests/tournament-app-integration.test.mjs`: **3/3 passed** (PGlite + `P0-33` 60/40 split discrepancy).
+- **Production Build:** `vite build` succeeded (`3.24s`).

@@ -26,3 +26,13 @@
   2. If a tournament is **Cancelled**, use the dedicated `cancelled_refund_only` closure mode rather than final prize settlement.
   3. **Offline / Poor Connectivity:** If the club loses internet, the modal displays an indicative read-only preview and disables **Confirm & Lock Settlement**. If a lock request encounters a network drop mid-flight, retry once reconnected — the modal preserves the same operation ID so no duplicate settlement is created.
   4. Once **LOCKED**, completed fixtures cannot be altered unless an Admin performs an authorized **Reverse Settlement** with a recorded reason first.
+
+
+---
+
+## Addendum — 29 December 2026 (P0-31 through P1-35)
+
+- **Stale Preview & Pending Recovery (`P0-31`, `P1-34`):**
+  - If rates, payments, or scores change while an Admin has the Settlement modal open, locking returns `SETTLEMENT_INPUT_CHANGED` and automatically reloads the updated figures for review before confirming again.
+  - If the browser refreshes or disconnects mid-lock, reopening the modal recovers the pending `operationId` (`Retry Pending Lock`) for the same logged-in admin.
+  - If an **AUDIT DISCREPANCY** banner appears after locking, payout printing is blocked until an Admin reverses and re-locks the settlement.

@@ -177,11 +177,76 @@ export function TournamentConfigModal({ initial, onSave, onClose }) {
   );
 }
 
+function getActorScope(token) {
+  const raw = String(token || "").trim();
+  if (!raw) return "anon";
+  let h = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `u_${(h >>> 0).toString(16)}`;
+}
+
+function getPendingOpStorageKey(tid, token) {
+  const envOrigin = typeof window !== "undefined" && window.location ? window.location.origin : "ssr";
+  return `qclub_pending_stl_op_v1:${envOrigin}:${tid}:${getActorScope(token)}`;
+}
+
+export function generateSettlementOperationId(tid) {
+  if (typeof globalThis !== "undefined" && globalThis.crypto && typeof globalThis.crypto.randomUUID === "function") {
+    return `op_stl_${tid}_${globalThis.crypto.randomUUID()}`;
+  }
+  return `op_stl_${tid}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function readPendingSettlementOp(tid, token) {
+  if (typeof window === "undefined" || !tid) return null;
+  try {
+    const raw = window.localStorage.getItem(getPendingOpStorageKey(tid, token));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.tournamentId !== tid || !parsed.operationId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingSettlementOp(tid, token, meta) {
+  if (typeof window === "undefined" || !tid || !meta?.operationId) return;
+  try {
+    window.localStorage.setItem(
+      getPendingOpStorageKey(tid, token),
+      JSON.stringify({
+        operationId: String(meta.operationId),
+        tournamentId: String(tid),
+        expectedRevision: Number(meta.expectedRevision ?? 0),
+        inputDigest: String(meta.inputDigest || ""),
+        createdAt: String(meta.createdAt || new Date().toISOString()),
+      })
+    );
+  } catch {}
+}
+
+function clearPendingSettlementOp(tid, token) {
+  if (typeof window === "undefined" || !tid) return;
+  try {
+    window.localStorage.removeItem(getPendingOpStorageKey(tid, token));
+  } catch {}
+}
+
 export function TournamentSettlementModal({ tournament, fixtures = [], onLockSettlement, onClose }) {
   const [serverData, setServerData] = useState(null);
   const [serverLoadFailed, setServerLoadFailed] = useState(false);
   const [serverError, setServerError] = useState("");
-  const [pendingOperationId, setPendingOperationId] = useState("");
+  const [pendingOp, setPendingOp] = useState(() => {
+    let token = "";
+    try {
+      token = typeof sessionStorage !== "undefined" ? sessionStorage.getItem("qclub_admin_access_token_v2") || "" : "";
+    } catch {}
+    return readPendingSettlementOp(tournament?.id || "", token);
+  });
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState({
     participants: false,
@@ -193,46 +258,55 @@ export function TournamentSettlementModal({ tournament, fixtures = [], onLockSet
 
   const tid = tournament?.id || "";
 
-  React.useEffect(() => {
+  const loadAuthoritativeFinance = React.useCallback(async () => {
     if (!tid) return;
-    let cancelled = false;
-    async function loadAuthoritativeFinance() {
-      let token = "";
-      try {
-        token = sessionStorage.getItem("qclub_admin_access_token_v2") || "";
-      } catch {}
-      try {
-        const res = await fetch(`/api/snooker/v1/tournaments/draw/${encodeURIComponent(tid)}/finance`, {
-          headers: token ? { Authorization: "Bearer " + token } : {},
-          cache: "no-store",
-        });
-        const json = await res.json().catch(() => null);
-        if (!cancelled) {
-          if (res.ok && json?.ok && json?.settlement) {
-            setServerData(json);
-            setServerLoadFailed(false);
-            setServerError("");
+    let token = "";
+    try {
+      token = sessionStorage.getItem("qclub_admin_access_token_v2") || "";
+    } catch {}
+    try {
+      const res = await fetch(`/api/snooker/v1/tournaments/draw/${encodeURIComponent(tid)}/finance`, {
+        headers: token ? { Authorization: "Bearer " + token } : {},
+        cache: "no-store",
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.ok && json?.settlement) {
+        setServerData(json);
+        setServerLoadFailed(false);
+        setServerError("");
+
+        const storedPending = readPendingSettlementOp(tid, token);
+        if (storedPending) {
+          const hist = Array.isArray(json.settlementHistory) ? json.settlementHistory : [];
+          const matched = hist.find((h) => h?.operation_id === storedPending.operationId);
+          if (matched) {
+            clearPendingSettlementOp(tid, token);
+            setPendingOp(null);
+          } else if (json.lockedSettlement || (json.settlement?.inputDigest && storedPending.inputDigest && json.settlement.inputDigest !== storedPending.inputDigest)) {
+            clearPendingSettlementOp(tid, token);
+            setPendingOp(null);
+            setServerError("Authoritative tournament inputs changed since your previous lock attempt. Please review the updated figures before confirming.");
           } else {
-            setServerLoadFailed(true);
-            setServerError(
-              json?.error
-                ? `Authoritative finance unavailable (${json.error}) — showing indicative read-only calculation. Locking disabled.`
-                : "Authoritative finance unavailable — showing indicative read-only calculation. Locking disabled."
-            );
+            setPendingOp(storedPending);
           }
         }
-      } catch {
-        if (!cancelled) {
-          setServerLoadFailed(true);
-          setServerError("Offline or server unreachable — showing indicative read-only calculation. Authoritative settlement locking is disabled.");
-        }
+      } else {
+        setServerLoadFailed(true);
+        setServerError(
+          json?.error
+            ? `Authoritative finance unavailable (${json.error}) — showing indicative read-only calculation. Locking disabled.`
+            : "Authoritative finance unavailable — showing indicative read-only calculation. Locking disabled."
+        );
       }
+    } catch {
+      setServerLoadFailed(true);
+      setServerError("Offline or server unreachable — showing indicative read-only calculation. Authoritative settlement locking is disabled.");
     }
-    loadAuthoritativeFinance();
-    return () => {
-      cancelled = true;
-    };
   }, [tid]);
+
+  React.useEffect(() => {
+    loadAuthoritativeFinance();
+  }, [loadAuthoritativeFinance]);
 
   const localFallback = useMemo(
     () =>
@@ -258,12 +332,26 @@ export function TournamentSettlementModal({ tournament, fixtures = [], onLockSet
     if (!confirm("Confirm and lock this tournament financial settlement? Locked settlements are immutable in audit history.")) return;
     setBusy(true);
     setServerError("");
-    const operationId = pendingOperationId || `op_stl_${tid}_${Date.now()}`;
-    setPendingOperationId(operationId);
     let token = "";
     try {
       token = sessionStorage.getItem("qclub_admin_access_token_v2") || "";
     } catch {}
+    const existingPending = pendingOp || readPendingSettlementOp(tid, token);
+    const canReusePending =
+      existingPending &&
+      existingPending.expectedRevision === currentMaxRev &&
+      (!existingPending.inputDigest || existingPending.inputDigest === settlement.inputDigest);
+    const operationId = canReusePending ? existingPending.operationId : generateSettlementOperationId(tid);
+    const pendingMeta = {
+      operationId,
+      tournamentId: tid,
+      expectedRevision: currentMaxRev,
+      inputDigest: settlement.inputDigest || "",
+      createdAt: new Date().toISOString(),
+    };
+    writePendingSettlementOp(tid, token, pendingMeta);
+    setPendingOp(pendingMeta);
+
     try {
       const res = await fetch(`/api/snooker/v1/tournaments/draw/${encodeURIComponent(tid)}/lock-settlement`, {
         method: "POST",
@@ -271,11 +359,16 @@ export function TournamentSettlementModal({ tournament, fixtures = [], onLockSet
           "Content-Type": "application/json",
           ...(token ? { Authorization: "Bearer " + token } : {}),
         },
-        body: JSON.stringify({ operationId, expectedRevision: currentMaxRev }),
+        body: JSON.stringify({
+          operationId,
+          expectedRevision: currentMaxRev,
+          expectedInputDigest: settlement.inputDigest || undefined,
+        }),
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json?.ok && json?.settlement) {
-        setPendingOperationId("");
+        clearPendingSettlementOp(tid, token);
+        setPendingOp(null);
         setServerData((prev) => ({
           ...(prev || {}),
           settlement: json.settlement.summary || settlement,
@@ -286,11 +379,22 @@ export function TournamentSettlementModal({ tournament, fixtures = [], onLockSet
         if (typeof onLockSettlement === "function") onLockSettlement(json.settlement);
         return;
       }
-      setPendingOperationId("");
-      setServerError(String(json?.error || `Settlement lock failed (HTTP ${res.status})`));
+      if (res.status >= 400 && res.status < 500 && json?.error) {
+        clearPendingSettlementOp(tid, token);
+        setPendingOp(null);
+        if (String(json.error).includes("SETTLEMENT_INPUT_CHANGED")) {
+          setServerError("Financial inputs changed while confirming. Reloading authoritative figures — please review and confirm again.");
+          await loadAuthoritativeFinance();
+          return;
+        }
+        setServerError(String(json.error));
+        return;
+      }
+      // Ambiguous 5xx or malformed response: retain pendingOp for safe idempotent retry
+      setServerError(`Uncertain server response (HTTP ${res.status}). Pending operation preserved for safe retry.`);
     } catch {
-      // Preserve pendingOperationId for safe idempotent retry once reconnected; NEVER create an offline lock
-      setServerError("Network error while locking settlement — authoritative server confirmation required. Retry once reconnected (same operation ID preserved).");
+      // Network/timeout failure: retain pendingOp in durable storage; NEVER create an offline lock
+      setServerError("Network error while locking settlement — pending operation preserved. Retry once reconnected.");
     } finally {
       setBusy(false);
     }
@@ -496,11 +600,19 @@ export function TournamentSettlementModal({ tournament, fixtures = [], onLockSet
           </div>
         ) : null}
 
+        {pendingOp && !activeLocked ? (
+          <div style={{ marginTop: 10, padding: 8, borderRadius: 8, background: "#78350f", color: "#fde68a", fontSize: 12 }}>
+            ⏳ Pending settlement confirmation recovered (`{pendingOp.operationId}`). Click Confirm & Lock to safely retry idempotently.
+          </div>
+        ) : null}
+
         <div className="row" style={{ justifyContent: "flex-end", marginTop: 16, gap: 10 }}>
-          <button type="button" className="btn" onClick={() => window.print()}>🖨️ Print Settlement</button>
+          <button type="button" className="btn" disabled={Boolean(serverData?.auditDiscrepancy)} onClick={() => window.print()}>
+            {serverData?.auditDiscrepancy ? "🚫 Payout Print Blocked (Discrepancy)" : "🖨️ Print Settlement"}
+          </button>
           {canAttemptLock ? (
             <button type="button" className="btn primary" disabled={busy} onClick={handleLock}>
-              {busy ? "Locking..." : "🔒 Confirm & Lock Settlement"}
+              {busy ? "Locking..." : pendingOp ? "🔒 Retry Pending Lock" : "🔒 Confirm & Lock Settlement"}
             </button>
           ) : null}
           <button type="button" className="btn secondary" onClick={onClose}>Close</button>

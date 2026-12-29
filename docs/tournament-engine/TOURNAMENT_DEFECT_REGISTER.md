@@ -20,3 +20,14 @@
 - **P0-28 (Offline Settlement Fallback):** RESOLVED. Removed local `createLockedSettlementSnapshot` fallback in `TournamentSettlementModal.handleLock`; locking disabled offline/on fetch error while preserving `pendingOperationId`.
 - **P1-29 (Concurrent Settlement Testing):** RESOLVED. Added `Promise.all` concurrent lock & retry tests in `tests/tournament-app-integration.test.mjs` (noting PGlite single-process serialization vs multi-connection PostgreSQL).
 - **P1-30 (Master Release Checklist):** RESOLVED. Created `TOURNAMENT_MASTER_RELEASE_CHECKLIST.md` with P0-01..P1-30 status and Module A–J verdicts.
+
+
+---
+
+## Addendum — 29 December 2026 (P0-31 through P1-35)
+
+- **P0-31 (Stale Financial Settlement Lock):** VERIFIED FIXED. `qclub_lock_tournament_settlement` (v5) re-reads `qclub_state` and `tournament_draw_fixtures` *after* acquiring `pg_advisory_xact_lock`, rejecting stale previews with `409 SETTLEMENT_INPUT_CHANGED`. Verified with native PostgreSQL multi-connection barrier test.
+- **P0-32 (Cross-Tournament Idempotency Collision):** VERIFIED FIXED. `qclub_lock_tournament_settlement` (v5) checks cross-tournament ownership and payload/status equivalence, returning `409 OPERATION_ID_CONFLICT`.
+- **P0-33 (Incomplete Financial Audit Discrepancy):** VERIFIED FIXED. `compareSettlementSnapshots` compares 32 scalar fields + normalized `confirmedPaymentRefs`, `confirmedRefundRefs`, `fixtureRefs`, `participantStatuses`, returning `{ field, lockedValue, recalculatedValue, difference, severity }` and blocking payout print on discrepancies.
+- **P1-34 (Pending Operation Recovery):** VERIFIED FIXED. `TournamentSettlementModal` persists minimal scoped pending metadata in `localStorage`, reconciles on reopen, retains across ambiguous 5xx/network errors, and clears on lock or definitive 4xx.
+- **P1-35 (Native PostgreSQL Concurrency Suite):** VERIFIED FIXED. `tests/tournament-native-pg-concurrency.test.mjs` passes `3/3` against PostgreSQL 19.0 (`embedded-postgres`).

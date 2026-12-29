@@ -31,3 +31,12 @@
 - **Overall Engineering Readiness:** All `P0-01` through `P1-30` defects are resolved on `feature/tournament-draw-engine` with 41/41 non-skipped tournament tests passing and clean `vite build`.
 - **Release Gate:** See `docs/tournament-engine/TOURNAMENT_MASTER_RELEASE_CHECKLIST.md` for the per-module `GO` / `CONDITIONAL GO` verdicts.
 - **Production Status:** Untouched. Staging migration & owner physical club TV/scoring smoke test remain required before merging to `main`.
+
+
+---
+
+## Addendum — 29 December 2026 (P0-31 through P1-35)
+
+- **Tournament & Hardening Verdict:** **READY FOR STAGING / OWNER ACCEPTANCE** (`P0-01` through `P1-35` verified across unit, PGlite, native PostgreSQL 19.0 multi-connection concurrency, and headless Chrome Playwright tests).
+- **Full Regression Suite (`node --test tests/*.mjs`):** `301` total — `262` passed, `3` pre-existing non-tournament failures (`Display ticks between polls`, `stale food-success environment settings`, `v2-preview.test.mjs` `cashfree-webhook.js` hash pin), `36` skipped (live Postgres rehearsal tests).
+- **Production Isolation:** Production (`qclub-1798047861116`) remains untouched.

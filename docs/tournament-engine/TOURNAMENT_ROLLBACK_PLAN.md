@@ -17,3 +17,10 @@
 ## Addendum — 28 December 2026 (P0-25 through P1-30)
 
 - **v4 Migration Rollback (`20261228100000_tournament_engine_v4.sql`):** `v4` only replaces the bodies of `qclub_complete_and_advance_fixture` and `qclub_lock_tournament_settlement` without altering tables or columns. Rolling back `v4` requires only re-applying the `v3` function definitions from `20261228000000_tournament_engine_v3.sql`. Zero data loss risk.
+
+
+---
+
+## Addendum — 29 December 2026 (P0-31 through P1-35)
+
+- **v5 Migration Rollback (`20261229000000_tournament_engine_v5.sql`):** `v5` adds one nullable column (`input_digest`) and replaces `qclub_lock_tournament_settlement`. Rolling back requires only re-applying the `v4` function definition from `20261228100000_tournament_engine_v4.sql`. Zero data loss risk.

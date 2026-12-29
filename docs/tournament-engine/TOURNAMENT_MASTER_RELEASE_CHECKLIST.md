@@ -53,3 +53,18 @@ Target Production: `https://www.theqclubpasighat.com` (Production remains untouc
 | H. Public Routes & Livestream Overlay | **CONDITIONAL GO** | Routes & SSR verified; live browser E2E on staging preview recommended before final cutover. |
 | I. Database Migrations (`v2`, `v3`, `v4`) | **CONDITIONAL GO** | All 7 migrations execute cleanly in PGlite; staging/production apply awaits explicit owner approval + backup snapshot. |
 | J. Production Cutover & Billing Isolation | **CONDITIONAL GO** | `QClubLedger`, `Cashfree`, `QChase`, `Kitty`, and production `version.json` remain untouched; deploy gated on owner sign-off. |
+
+
+---
+
+## Addendum — 29 December 2026 (P0-31 through P1-35)
+
+| ID | Title | Status | Verification Evidence |
+| --- | --- | --- | --- |
+| P0-31 | Stale settlement lock guarded post-advisory-lock (`SETTLEMENT_INPUT_CHANGED`) | **VERIFIED** | `20261229000000_tournament_engine_v5.sql`, `tests/tournament-native-pg-concurrency.test.mjs` |
+| P0-32 | Cross-tournament `operation_id` collision & payload conflict (`OPERATION_ID_CONFLICT`) | **VERIFIED** | `20261229000000_tournament_engine_v5.sql`, `tests/tournament-native-pg-concurrency.test.mjs` |
+| P0-33 | Comprehensive normalized financial audit discrepancy (`compareSettlementSnapshots`) | **VERIFIED** | `tournament-finance.js`, `draw-api.js`, `tests/tournament-app-integration.test.mjs` |
+| P1-34 | Durable scoped pending settlement operation recovery across reload/remount | **VERIFIED** | `tournament-manager-panel.jsx`, `tests/tournament-browser-acceptance.test.mjs` |
+| P1-35 | Native PostgreSQL 19.0 multi-connection concurrency test suite | **VERIFIED** | `tests/tournament-native-pg-concurrency.test.mjs` (`3/3` passed) |
+
+- **Pending Owner Acceptance:** Physical 55-inch Android TV Black Ball audio/video comparison and live Supabase staging RLS verification.

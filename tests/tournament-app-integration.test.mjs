@@ -18,6 +18,7 @@ const MIGRATION_FILES = [
   "20261227000000_tournament_draw_session_v2.sql",
   "20261228000000_tournament_engine_v3.sql",
   "20261228100000_tournament_engine_v4.sql",
+  "20261229000000_tournament_engine_v5.sql",
 ];
 
 async function createAppDb() {
@@ -591,4 +592,22 @@ test("P0-27 & P1-29: Locked settlement prevents post-lock fixture mutation & han
   assert.equal(finAfter.payload.auditDiscrepancy, false);
   assert.equal(finAfter.payload.settlement.tableRevenue, 2800);
   assert.equal(finAfter.payload.settlement.distributablePrizePool, 21200);
+
+  // P0-33: Prize split change (70/30 -> 60/40) after lock must trigger auditDiscrepancy with structured fields
+  const stateRes = await db.query(`SELECT state FROM public.qclub_state WHERE key = 'main'`);
+  const st = stateRes.rows[0].state;
+  st.tournaments[0].winnerPct = 60;
+  st.tournaments[0].runnerUpPct = 40;
+  await db.query(`UPDATE public.qclub_state SET state = $1::jsonb WHERE key = 'main'`, [JSON.stringify(st)]);
+
+  const finSplitChanged = await callDrawApi(supabase, {
+    method: "GET",
+    pathParts: ["tournaments", "draw", tid, "finance"],
+  });
+  assert.equal(finSplitChanged.statusCode, 200);
+  assert.equal(finSplitChanged.payload.auditDiscrepancy, true);
+  assert.equal(finSplitChanged.payload.settlement.winnerPrize, 14840);
+  assert.equal(finSplitChanged.payload.recalculated.winnerPrize, 12720);
+  assert.ok(finSplitChanged.payload.auditDiscrepancyItems.some((d) => d.field === "winnerPrize" && d.difference === -2120));
+  assert.ok(finSplitChanged.payload.auditDiscrepancyItems.some((d) => d.field === "runnerUpPrize" && d.difference === 2120));
 });

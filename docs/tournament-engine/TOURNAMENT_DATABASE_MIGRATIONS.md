@@ -23,3 +23,13 @@
   - Replaces `qclub_complete_and_advance_fixture` to validate `actual_frames_played` / `played_frame_history` / score consistency, preserve immutability on exact idempotent retries (`CONFLICTING_COMPLETION_RETRY` on mismatch), and block post-lock mutations (`SETTLEMENT_ALREADY_LOCKED`).
   - Replaces `qclub_lock_tournament_settlement` to enforce active draw session presence, zero incomplete non-bye competitive fixtures, and declared knockout Final winner (`CHAMPION_NOT_DECLARED`) unless `settlementMode = 'cancelled_refund_only'`.
 - **PGlite Execution:** Verified all 7 tournament migrations execute sequentially from clean state in `tests/tournament-app-integration.test.mjs`. Production database remains untouched.
+
+
+---
+
+## Addendum — 29 December 2026 (P0-31 through P1-35)
+
+- **Added:** `supabase/migrations/20261229000000_tournament_engine_v5.sql`
+  - Adds `input_digest text` to `public.tournament_settlements`.
+  - Replaces `qclub_lock_tournament_settlement` with cross-tournament `OPERATION_ID_CONFLICT` rejection, payload/reversal conflict detection, and post-advisory-lock `qclub_state` + `tournament_draw_fixtures` verification (`SETTLEMENT_INPUT_CHANGED`).
+- **Verification:** Executed cleanly across all 9 migrations in both PGlite and native PostgreSQL 19.0 (`embedded-postgres`).
