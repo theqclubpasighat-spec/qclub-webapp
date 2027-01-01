@@ -1,3 +1,4 @@
+import { registerChallenge, challengePaymentTime } from "./break-challenge.js";
 import { patchLegacyOrder } from './legacy-state.js';
 const list = value => {if(Array.isArray(value))return value;try{const v=JSON.parse(value);return Array.isArray(v)?v:[];}catch{return [];}};
 const fail = code => {throw Object.assign(new Error(code),{status:409});};
@@ -13,7 +14,10 @@ export function applyLegacyFulfillment(state, record, now = new Date().toISOStri
   const name=record.customer_name||'Customer', mobile=record.customer_phone||'';
   const amount=Number(record.expectedAmount), orderNo=`QC-${id.slice(-6)}`;
   let inserted=false;
-  if(context==='food') {
+  if(context==='break_challenge') {
+    const registration=registerChallenge(state,record,record.challengePaidAt);
+    record.challengeRegistration=registration; inserted=true;
+  } else if(context==='food') {
     const items=list(tags.food_items_json);if(!items.length)fail('ORDER_ITEMS_MISSING');
     if(!(state.foodOrders||[]).some(x=>x.gatewayOrderId===id||x.id===orderNo)) {
       append(state,'foodOrders',{id:orderNo,gatewayOrderId:id,name,mobile,items,total:String(amount),time:now,status:'Paid',printMeta:{status:'pending_auto_print',requestedAt:now,printedAt:''}});
@@ -71,11 +75,21 @@ export async function fulfillLegacyOrder(db, orderId, verify) {
   // Gateway lookup happens outside retries; validate the immutable order identity,
   // amount and currency again against the current record inside each attempt.
   const proof=await verify(orderId);
+  const initial=await db.from('qclub_state').select('state').eq('key','main').single();
+  const target=(initial.data?.state?.paymentOrders||[]).find(r=>r.order_id===orderId);
+  let challengePaidAt;
+  if(target?.context==='break_challenge') {
+    const response=await fetch(`https://api.cashfree.com/pg/orders/${encodeURIComponent(orderId)}/payments`,{headers:{'x-client-id':process.env.CASHFREE_APP_ID,'x-client-secret':process.env.CASHFREE_SECRET_KEY,'x-api-version':'2022-09-01'}});
+    if(!response.ok)throw new Error('CHALLENGE_PAYMENT_LOOKUP_FAILED');
+    challengePaidAt=challengePaymentTime(await response.json());
+  }
   const result=await patchLegacyOrder(db,orderId,(record,state)=>{
     const paid=proof.order_status==='PAID'&&proof.order_id===record.order_id&&proof.order_currency==='INR'&&Number(proof.order_amount)===Number(record.expectedAmount);
     if(!paid)fail('PAYMENT_NOT_VERIFIED');
+    if(record.context==='break_challenge')record.challengePaidAt=challengePaidAt;
     applyLegacyFulfillment(state,record);
     return {verified:true,status:'verified',paymentStatus:'PAID',cashfreeOrderStatus:'PAID',lastVerifiedAt:new Date().toISOString()};
   });
   return result.value;
 }
+
