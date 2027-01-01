@@ -1,3 +1,4 @@
+import { challengeTemplateParams, CHALLENGE_TEMPLATE } from "../src/server/payments/break-challenge.js";
 import { fulfillLegacyOrder } from "../src/server/payments/legacy-fulfillment.js";
 import { fetchCashfreeOrder } from "./get-order-status.js";
 import { patchLegacyOrder } from "../src/server/payments/legacy-state.js";
@@ -151,6 +152,7 @@ function formatWhatsappDateTime(value = new Date()) {
 
 const MSG91_TEMPLATE_SPECS = {
   success: {
+    break_challenge: {envName:"MSG91_BREAK_CHALLENGE_SUCCESS_TEMPLATE",fallbackTemplate:CHALLENGE_TEMPLATE,params:["customer_name","registration_id","paid_at","expires_at"]},
     food: {
       envName: "MSG91_FOOD_SUCCESS_TEMPLATE",
       fallbackTemplate: QLOUNGE_SUCCESS_TEMPLATE,
@@ -895,7 +897,7 @@ export default async function handler(req, res) {
         });
       }
 
-      const templateParams = buildSuccessTemplateParams({
+      const templateParams = context === "break_challenge" ? challengeTemplateParams(record.challengeRegistration) : buildSuccessTemplateParams({
         context,
         orderId: parsed.orderId,
         amount: record.expectedAmount,
@@ -1050,5 +1052,6 @@ export default async function handler(req, res) {
     });
   }
 }
+
 
 
