@@ -1,3 +1,4 @@
+import { validateChallengeEntry } from "./break-challenge.js";
 const fail=code=>{throw Object.assign(new Error(code),{status:400});};
 const money=v=>{const n=Number(v);if(!Number.isFinite(n)||n<=0||Math.abs(Math.round(n*100)-n*100)>0.00001)fail('INVALID_CATALOGUE_PRICE');return Math.round(n*100);};
 const phone=v=>String(v||'').replace(/\D/g,'').slice(-10);
@@ -8,7 +9,10 @@ const array=v=>{try{const a=typeof v==='string'?JSON.parse(v):v;if(Array.isArray
 export function quoteLegacyOrder(state, raw, customer, requestedAmount, now=new Date()) {
   const tags={...raw}, context=tags.context;
   let paise=0;
-  if(context==='food'||context==='shop') {
+  if(context==='break_challenge') {
+    Object.keys(tags).forEach(key=>delete tags[key]);
+    Object.assign(tags,validateChallengeEntry(raw,customer));paise=50000;
+  } else if(context==='food'||context==='shop') {
     const key=context==='food'?'food_items_json':'shop_items_json';
     const catalogue=context==='food'?Object.values(state.menuCatalog||{}).flatMap(c=>c.items||[]):state.shopCatalog?.items||[];
     const seen=new Map();
@@ -46,3 +50,4 @@ export function quoteLegacyOrder(state, raw, customer, requestedAmount, now=new 
   if(Math.round(Number(requestedAmount)*100)!==paise)fail('PRICE_CHANGED_REFRESH_CHECKOUT');
   return {amount:paise/100,tags};
 }
+
