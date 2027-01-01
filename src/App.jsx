@@ -16326,6 +16326,7 @@ function PaymentStatus({ data, commit }) {
   const paymentContext = String(
     trustedPayment?.context ||
       trustedTags.context ||
+      (new URLSearchParams(location.search).get("context") === "break_challenge" ? "break_challenge" : "") ||
       localStorage.getItem("qclub_payment_context") ||
       ""
   ).toLowerCase();
@@ -17141,6 +17142,7 @@ saveMembershipReceiptOperationalRecord(membershipOperationalRecord).catch((error
 }, [status, paymentContext, orderIdFromUrl]);
 
   function retryPath() {
+  if (paymentContext === "break_challenge") return "/break-challenge.html";
   if (paymentContext === "food") return "/food?retry=1";
   if (paymentContext === "shop") return "/shop";
   if (paymentContext === "membership") return "/membership";
@@ -17259,7 +17261,7 @@ saveMembershipReceiptOperationalRecord(membershipOperationalRecord).catch((error
               Verifying with Cashfree. If you cancelled the payment, you can return right away.
             </p>
             <div className="row" style={{ marginTop: 16, gap: 8, flexWrap: "wrap" }}>
-              <button className="btn primary" onClick={() => navigate(retryPath())}>
+              <button className="btn primary" disabled={!trustedPayment?.context && !trustedTags.context && new URLSearchParams(location.search).get("context") !== "break_challenge"} onClick={() => { const path = retryPath(); if (path === "/break-challenge.html") window.location.assign(path); else navigate(path); }}>
                 Return / Try Again
               </button>
               <button className="btn" onClick={() => navigate("/")}>
@@ -17271,7 +17273,16 @@ saveMembershipReceiptOperationalRecord(membershipOperationalRecord).catch((error
 
         {status === "success" && (
           <>
-            {paymentContext === "membership" ? (
+            {paymentContext === "break_challenge" ? (
+              <>
+                <h2>Break Challenge Registration Confirmed</h2>
+                <p>Payment verified: ₹500. Your registration covers one game or 60 minutes from successful payment, whichever ends first.</p>
+                <p><b>Registration ID:</b> HB-{orderIdFromUrl}</p>
+                <p><b>Player:</b> {savedName}</p>
+                <p>Keep this confirmation. WhatsApp delivery is separate from your paid registration.</p>
+                <a className="btn" href="/break-challenge.html">Return to Break Challenge</a>
+              </>
+            ) : paymentContext === "membership" ? (
               <>
                 <h2>Welcome to The Q Club Membership 🏆</h2>
                 <p>
@@ -17521,7 +17532,7 @@ saveMembershipReceiptOperationalRecord(membershipOperationalRecord).catch((error
               >
                 Check Payment Again
               </button>
-              <button className="btn primary" onClick={() => navigate(retryPath())}>
+              <button className="btn primary" disabled={!trustedPayment?.context && !trustedTags.context && new URLSearchParams(location.search).get("context") !== "break_challenge"} onClick={() => { const path = retryPath(); if (path === "/break-challenge.html") window.location.assign(path); else navigate(path); }}>
                 Try Again
               </button>
               <button className="btn" onClick={() => navigate("/")}>
