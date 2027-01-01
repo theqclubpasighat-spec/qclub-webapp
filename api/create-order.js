@@ -126,7 +126,7 @@ export default async function handler(req, res) {
         customer_name: customerName,
       },
       order_meta: {
-        return_url: `${siteUrl}/payment-status?order_id={order_id}`,
+        return_url: `${siteUrl}/payment-status?order_id={order_id}${context === "break_challenge" ? "&context=break_challenge" : ""}`,
         notify_url: `${siteUrl}/api/cashfree-webhook`,
       },
     };
